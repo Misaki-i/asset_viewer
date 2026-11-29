@@ -1,0 +1,87 @@
+{
+  "name": "asset-viewer",
+  "version": "1.0.0",
+  "description": "Local & Remote Live2D / Spine Model Viewer inspired by l2d.su",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "electron": "electron .",
+    "prepare:vendor": "node scripts/copy-vendor.js",
+    "prepare:icons": "node scripts/make-icons.js",
+    "build:mac": "npm run prepare:vendor && npm run prepare:icons && electron-builder --mac dmg --arm64",
+    "build:win": "npm run prepare:vendor && npm run prepare:icons && electron-builder --win portable --x64",
+    "build:all": "npm run build:mac && npm run build:win"
+  },
+  "dependencies": {
+    "adm-zip": "^0.5.16",
+    "express": "^4.21.2",
+    "lzma": "^2.3.2",
+    "multer": "^1.4.5-lts.1"
+  },
+  "devDependencies": {
+    "@esotericsoftware/spine-webgl": "^4.2.0",
+    "electron": "35.7.5",
+    "electron-builder": "^26.0.12",
+    "jszip": "^3.10.1",
+    "pixi-live2d-display": "^0.4.0",
+    "pixi.js": "^6.5.10"
+  },
+  "build": {
+    "appId": "com.assetviewer.app",
+    "productName": "AssetViewer",
+    "asar": true,
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "lib/**/*",
+      "public/**/*",
+      "server.js",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "models/samples",
+        "to": "samples",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.graphics-design",
+      "icon": "build/icon.icns",
+      "identity": null,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ]
+    },
+    "dmg": {
+      "title": "AssetViewer",
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}"
+    },
+    "win": {
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-win-portable-${arch}.${ext}"
+    }
+  }
+}

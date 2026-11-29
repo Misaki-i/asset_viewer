@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live2D / Spine 模型预览 · AssetViewer</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body class="partitioned">
+  <div id="app" class="app-shell">
+    <!-- Left Docked Sidebar -->
+    <aside class="sidebar-card" id="sidebar">
+      <!-- Brand + Mode Switcher -->
+      <div class="sidebar-header">
+        <button class="mode-switcher-btn" id="mode-switcher-btn" type="button" aria-haspopup="true" aria-expanded="false">
+          <span class="brand-logo" aria-hidden="true">
+            <svg viewBox="0 0 36 36" width="32" height="32" fill="none">
+              <rect x="2" y="2" width="32" height="32" rx="10" fill="#eef4ff"/>
+              <path d="M9.5 14.5L11.5 9L15 12.2C16.2 11.8 17.5 11.7 18.8 11.8L22.5 9L24.5 14.5C26 16 26.8 18 26.5 20.5C26.1 24.2 22.8 26.8 18 26.8C13.2 26.8 9.9 24.2 9.5 20.5C9.2 18 10 16 9.5 14.5Z" fill="#f7c891" stroke="#334155" stroke-width="1.5" stroke-linejoin="round"/>
+              <circle cx="14.5" cy="18.8" r="1.35" fill="#1e293b"/>
+              <circle cx="21.5" cy="18.8" r="1.35" fill="#1e293b"/>
+              <path d="M16.6 21.4C17.3 22.2 18.7 22.2 19.4 21.4" stroke="#1e293b" stroke-width="1.4" stroke-linecap="round"/>
+              <path d="M25.5 13C27.8 11.5 28.5 9.2 27.6 7.5" stroke="#f7c891" stroke-width="2.6" stroke-linecap="round"/>
+              <path d="M25.5 13C27.8 11.5 28.5 9.2 27.6 7.5" stroke="#334155" stroke-width="1.2" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <span class="mode-title-wrap">
+            <span class="mode-title" id="current-mode-title" data-i18n="modeViewer">Live2D Viewer</span>
+            <span class="mode-subtitle" id="current-mode-subtitle" data-i18n="modeViewerSub">模型入口与实时预览</span>
+          </span>
+          <svg class="chevrons-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 6l3-3 3 3M5 10l3 3 3-3"/>
+          </svg>
+        </button>
+
+        <!-- Mode Dropdown Menu -->
+        <div class="dropdown-menu mode-dropdown" id="mode-dropdown" hidden>
+          <button class="dropdown-item active" data-mode="viewer" type="button">
+            <span class="dropdown-icon icon-blue">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 14.5V5.5A1.5 1.5 0 015.5 4h9A1.5 1.5 0 0116 5.5v9a1.5 1.5 0 01-1.5 1.5h-9A1.5 1.5 0 014 14.5z"/><path d="M7.5 11.5l2-2 3 3 1.5-1.5"/></svg>
+            </span>
+            <span class="dropdown-text">
+              <strong data-i18n="modeViewer">Live2D Viewer</strong>
+              <small data-i18n="modeViewerDesc">拖入目录、ZIP 或远程 URL 预览</small>
+            </span>
+          </button>
+          <button class="dropdown-item" data-mode="library" type="button">
+            <span class="dropdown-icon icon-indigo">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="6" height="6" rx="1.2"/><rect x="11" y="3" width="6" height="6" rx="1.2"/><rect x="3" y="11" width="6" height="6" rx="1.2"/><rect x="11" y="11" width="6" height="6" rx="1.2"/></svg>
+            </span>
+            <span class="dropdown-text">
+              <strong data-i18n="modeLibrary">本地资源库</strong>
+              <small data-i18n="modeLibraryDesc">浏览内置示例与本地扫描模型</small>
+            </span>
+            <span class="pill-count" id="menu-library-count">0</span>
+          </button>
+          <button class="dropdown-item" data-mode="unityfs" type="button">
+            <span class="dropdown-icon icon-slate">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M12 2.5L20 7v10l-8 4.5L4 17V7l8-4.5z"/><path d="M12 12l8-5M12 12v9.5M12 12L4 7"/></svg>
+            </span>
+            <span class="dropdown-text">
+              <strong data-i18n="modeUnityFS">AssetsStudio</strong>
+              <small data-i18n="modeUnityFSDesc">本地解包 UnityFS (.bundle / .ab)</small>
+            </span>
+            <span class="pill-count" id="menu-unityfs-count">0</span>
+          </button>
+          <button class="dropdown-item" data-mode="files" type="button">
+            <span class="dropdown-icon icon-emerald">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 6a2 2 0 012-2h3.5l1.5 2H15a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2V6z"/></svg>
+            </span>
+            <span class="dropdown-text">
+              <strong data-i18n="modeFiles">模型文件结构</strong>
+              <small data-i18n="modeFilesDesc">检视贴图、动作、JSON 与资源清单</small>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Mode 1: Viewer Entry (mirrors l2d.su /) -->
+      <div class="sidebar-body" id="view-viewer">
+        <div class="section-header">
+          <span class="section-index">01</span>
+          <span class="section-label" data-i18n="modelEntry">模型入口</span>
+          <span class="pill-count" id="session-count">0</span>
+        </div>
+
+        <div class="dropzone" id="dropzone" role="button" tabindex="0">
+          <div class="dropzone-icon">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+          </div>
+          <div class="dropzone-title" data-i18n="dropTitle">拖入模型目录或压缩包</div>
+          <div class="dropzone-sub">ZIP · model3.json · model.json · Spine</div>
+        </div>
+
+        <div class="picker-row">
+          <button class="btn btn-outline" id="btn-pick-folder" type="button">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 6a2 2 0 012-2h3.5l1.5 2H15a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2V6z"/></svg>
+            <span data-i18n="pickFolder">选择目录</span>
+          </button>
+          <button class="btn btn-outline" id="btn-pick-files" type="button">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 3h5l4 4v9a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z"/><path d="M11 3v4h4"/></svg>
+            <span data-i18n="pickFiles">选择文件</span>
+          </button>
+          <input type="file" id="input-folder" webkitdirectory directory multiple hidden />
+          <input type="file" id="input-files" multiple accept=".zip,.json,.moc,.moc3,.skel,.atlas,.txt,.png,.jpg,.jpeg,.webp" hidden />
+        </div>
+
+        <div class="remote-block">
+          <label class="field-label" for="remote-url-input" data-i18n="remoteLabel">远程模型或目录</label>
+          <div class="remote-input-row">
+            <input
+              type="url"
+              id="remote-url-input"
+              class="text-input"
+              placeholder="https://example.com/model/char.model3.json"
+              autocomplete="off"
+            />
+            <button class="btn btn-primary btn-icon-sq" id="btn-scan-remote" type="button" title="扫描并加载远程链接">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10h12M11 5l5 5-5 5"/></svg>
+            </button>
+          </div>
+          <div class="field-hint" data-i18n="remoteHint">支持直链与目录索引，Node.js 内置 CORS 代理自动解析资源。</div>
+        </div>
+
+        <div class="divider-line"></div>
+
+        <!-- Quick Catalog List inside Viewer mode -->
+        <div class="viewer-catalog-section">
+          <div class="mini-header">
+            <span class="mini-title" data-i18n="availableModels">可用模型</span>
+            <div class="mini-actions">
+              <button class="text-btn" id="btn-open-library-inline" type="button" data-i18n="browseAll">全部资源库</button>
+              <button class="icon-btn-xs" id="btn-rescan-mini" type="button" title="重新扫描本地目录">
+                <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16.5 10a6.5 6.5 0 11-1.9-4.6L16.5 7"/><path d="M16.5 3.5V7H13"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="compact-model-list" id="viewer-model-list"></div>
+        </div>
+      </div>
+
+      <!-- Mode 2: Local Library Catalog -->
+      <div class="sidebar-body" id="view-library" hidden>
+        <div class="library-controls">
+          <div class="search-box">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="9" r="5.5"/><path d="M13.5 13.5L17 17"/></svg>
+            <input type="text" id="library-search" class="search-input" placeholder="搜索模型名称、格式或目录..." data-i18n-placeholder="searchLibraryPlaceholder" />
+          </div>
+          <div class="filter-pills">
+            <button class="filter-pill active" data-filter="all" type="button" data-i18n="filterAll">全部</button>
+            <button class="filter-pill" data-filter="live2d" type="button">Live2D</button>
+            <button class="filter-pill" data-filter="spine" type="button">Spine</button>
+            <button class="filter-pill" data-filter="favorite" type="button">
+              <svg viewBox="0 0 20 20" width="12" height="12" fill="currentColor"><path d="M10 2.5l2.3 4.7 5.2.7-3.8 3.6.9 5.2L10 14.2 5.4 16.7l.9-5.2-3.8-3.6 5.2-.7L10 2.5z"/></svg>
+              <span data-i18n="filterFav">收藏</span>
+            </button>
+            <button class="icon-btn-xs ml-auto" id="btn-rescan-lib" type="button" title="重新扫描">
+              <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16.5 10a6.5 6.5 0 11-1.9-4.6L16.5 7"/><path d="M16.5 3.5V7H13"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="library-list" id="library-list"></div>
+      </div>
+
+      <!-- Mode 3: AssetsStudio (UnityFS Bundle Unpacker) -->
+      <div class="sidebar-body" id="view-unityfs" hidden>
+        <div class="section-header">
+          <span class="section-index">01</span>
+          <span class="section-label" data-i18n="unityEntry">资源入口</span>
+          <span class="pill-count" id="unityfs-bundle-count">0</span>
+          <button class="btn-mini-outline" id="btn-unityfs-reset" type="button" data-i18n="resetBtn">重置</button>
+        </div>
+
+        <div class="dropzone" id="unityfs-dropzone" role="button" tabindex="0">
+          <div class="dropzone-icon">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+          </div>
+          <div class="dropzone-title" data-i18n="unityDropTitle">拖放 Unity Bundle</div>
+          <div class="dropzone-sub">.bundle · .ab · .unity3d · UnityFS</div>
+        </div>
+
+        <div class="picker-row">
+          <button class="btn btn-outline" id="btn-unityfs-pick-folder" type="button">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 6a2 2 0 012-2h3.5l1.5 2H15a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2V6z"/></svg>
+            <span data-i18n="pickFolder">选择目录</span>
+          </button>
+          <button class="btn btn-outline" id="btn-unityfs-pick-files" type="button">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 3h5l4 4v9a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z"/><path d="M11 3v4h4"/></svg>
+            <span data-i18n="pickFiles">选择文件</span>
+          </button>
+          <input type="file" id="input-unityfs-folder" webkitdirectory directory multiple hidden />
+          <input type="file" id="input-unityfs-files" multiple hidden />
+        </div>
+
+        <div class="unityfs-summary-bar" id="unityfs-summary-bar" hidden>
+          <span id="unityfs-summary-text">已加载 0 个包</span>
+          <a class="text-btn" id="btn-unityfs-export-all" href="/api/unityfs/export-zip" download data-i18n="exportAllZip">导出全部 ZIP</a>
+        </div>
+
+        <div class="unityfs-subtabs" id="unityfs-subtabs">
+          <button class="inspector-tab active" data-utab="detected" type="button">
+            <span data-i18n="unityTabModels">识别模型</span>
+            <span class="tab-badge" id="utab-count-detected">0</span>
+          </button>
+          <button class="inspector-tab" data-utab="catalog" type="button">
+            <span data-i18n="unityTabCatalog">目录</span>
+            <span class="tab-badge" id="utab-count-catalog">0</span>
+          </button>
+          <button class="inspector-tab" data-utab="hierarchy" type="button">
+            <span data-i18n="unityTabHierarchy">层级</span>
+          </button>
+        </div>
+
+        <!-- Sub-pane: Detected Models -->
+        <div class="unityfs-pane" id="unityfs-pane-detected">
+          <div class="empty-mini" id="unityfs-detected-list" data-i18n="unityNoModels">拖入 UnityFS 资源包后将自动识别 Live2D 与 Spine 模型。</div>
+        </div>
+
+        <!-- Sub-pane: Asset Catalog -->
+        <div class="unityfs-pane" id="unityfs-pane-catalog" hidden>
+          <div class="search-box" style="margin-bottom:6px;">
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="9" r="5.5"/><path d="M13.5 13.5L17 17"/></svg>
+            <input type="text" id="unityfs-search" class="search-input" placeholder="搜索资产名称、路径或类型..." />
+          </div>
+          <div class="filter-pills" style="margin-bottom:8px;">
+            <button class="filter-pill active" data-ufilter="all" type="button" data-i18n="filterAll">全部</button>
+            <button class="filter-pill" data-ufilter="Texture2D" type="button">Texture2D</button>
+            <button class="filter-pill" data-ufilter="TextAsset" type="button">TextAsset</button>
+            <button class="filter-pill" data-ufilter="other" type="button">其他</button>
+          </div>
+          <div class="files-list" id="unityfs-catalog-list"></div>
+        </div>
+
+        <!-- Sub-pane: GameObject / Transform Hierarchy -->
+        <div class="unityfs-pane" id="unityfs-pane-hierarchy" hidden>
+          <div class="hierarchy-tree" id="unityfs-hierarchy-tree">
+            <div class="empty-mini" data-i18n="unityNoHierarchy">未读取到 GameObject / Transform 层级，仍可在“目录”中查看资源。</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mode 4: Model File Inspector -->
+      <div class="sidebar-body" id="view-files" hidden>
+        <div class="section-header">
+          <span class="section-index">FS</span>
+          <span class="section-label" data-i18n="fileStructure">资源文件清单</span>
+          <span class="pill-count" id="files-count">0</span>
+        </div>
+        <div class="files-list" id="files-list">
+          <div class="empty-mini" data-i18n="noActiveModelFiles">请先加载一个本地模型以查看其文件结构。</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Workspace Column -->
+    <main class="workspace-col">
+      <!-- Top Floating Toolbar Card -->
+      <header class="topbar-card">
+        <div class="topbar-left">
+          <span class="status-pill" id="stage-status-pill" hidden>
+            <span class="status-dot"></span>
+            <span id="stage-model-label">-</span>
+          </span>
+          <span class="metric-chip" id="zoom-chip" title="点击还原缩放">100%</span>
+          <span class="metric-chip" id="fps-chip">-- FPS</span>
+        </div>
+
+        <div class="topbar-right">
+          <div class="bg-control">
+            <span class="bg-label" data-i18n="background">背景</span>
+            <select id="bg-select" class="select-control" aria-label="背景样式">
+              <option value="mist" data-i18n="bgMist">雾蓝</option>
+              <option value="checker" data-i18n="bgChecker">透明棋盘</option>
+              <option value="dark" data-i18n="bgDark">深色</option>
+              <option value="light" data-i18n="bgLight">浅色</option>
+              <option value="chroma" data-i18n="bgChroma">绿幕</option>
+              <option value="custom" data-i18n="bgCustom">自定义</option>
+            </select>
+            <input type="color" id="bg-custom-color" value="#454959" class="color-picker" hidden title="选择自定义背景色" />
+          </div>
+
+          <button class="tool-btn" id="btn-fullscreen" type="button" title="进入/退出网页全屏">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7V4h3M13 4h3v3M16 13v3h-3M7 16H4v-3"/></svg>
+          </button>
+
+          <button class="tool-btn" id="btn-theme" type="button" title="切换浅色/深色主题">
+            <svg class="icon-moon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16.2 12.6A6.5 6.5 0 017.4 3.8a6.5 6.5 0 108.8 8.8z"/></svg>
+            <svg class="icon-sun" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" hidden><circle cx="10" cy="10" r="3.5"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/></svg>
+          </button>
+
+          <div class="lang-dropdown-wrap">
+            <button class="tool-btn" id="btn-lang" type="button" title="切换界面语言">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h9M7.5 3v2M5 5c.5 3 2.5 5.5 5.5 7M10 5c-.7 2.8-2.6 5.2-5.5 6.8"/><path d="M11.5 16l2.5-7 2.5 7M12.3 14h3.4"/></svg>
+            </button>
+            <div class="dropdown-menu lang-dropdown" id="lang-dropdown" hidden>
+              <button class="dropdown-item-sm active" data-lang="zh" type="button"><strong>CN</strong> 简体中文</button>
+              <button class="dropdown-item-sm" data-lang="en" type="button"><strong>EN</strong> English</button>
+              <button class="dropdown-item-sm" data-lang="ja" type="button"><strong>JP</strong> 日本語</button>
+            </div>
+          </div>
+
+          <button class="tool-btn" id="btn-settings" type="button" title="设置">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="2.6"/><path d="M16.2 12.2a1.3 1.3 0 00.26 1.43l.05.05a1.55 1.55 0 11-2.2 2.2l-.05-.05a1.3 1.3 0 00-1.43-.26 1.3 1.3 0 00-.78 1.18v.14a1.55 1.55 0 01-3.1 0v-.08a1.3 1.3 0 00-.84-1.18 1.3 1.3 0 00-1.43.26l-.05.05a1.55 1.55 0 11-2.2-2.2l.05-.05a1.3 1.3 0 00.26-1.43 1.3 1.3 0 00-1.18-.78H3.4a1.55 1.55 0 010-3.1h.08a1.3 1.3 0 001.18-.84 1.3 1.3 0 00-.26-1.43l-.05-.05a1.55 1.55 0 112.2-2.2l.05.05a1.3 1.3 0 001.43.26h.06a1.3 1.3 0 00.78-1.18V3.4a1.55 1.55 0 013.1 0v.08a1.3 1.3 0 00.78 1.18 1.3 1.3 0 001.43-.26l.05-.05a1.55 1.55 0 112.2 2.2l-.05.05a1.3 1.3 0 00-.26 1.43v.06a1.3 1.3 0 001.18.78h.14a1.55 1.55 0 010 3.1h-.08a1.3 1.3 0 00-1.18.78z"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Preview Stage Card -->
+      <section class="stage-card bg-mist" id="stage-card">
+        <canvas id="live2d-canvas" class="stage-canvas"></canvas>
+        <canvas id="spine-canvas" class="stage-canvas" hidden></canvas>
+        <canvas id="overlay-canvas" class="stage-overlay-canvas"></canvas>
+
+        <!-- Empty Welcome State -->
+        <div class="stage-empty" id="stage-empty">
+          <div class="stage-empty-card" id="stage-empty-default">
+            <div class="stage-empty-icon">
+              <svg viewBox="0 0 48 48" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6">
+                <rect x="6" y="8" width="36" height="32" rx="6"/>
+                <circle cx="18" cy="20" r="3"/>
+                <path d="M10 34l9-9 7 7 5-5 7 7"/>
+              </svg>
+            </div>
+            <h2 data-i18n="emptyHeading">拖入 Live2D / Spine 模型开始预览</h2>
+            <p data-i18n="emptySub">支持 Cubism 2 / 3 / 4 模型、Spine 4.x 骨骼动画、ZIP 压缩包、本地文件夹以及远程 URL 扫描。</p>
+            <div class="stage-empty-actions" id="stage-empty-actions">
+              <button class="btn btn-primary" id="btn-empty-pick" type="button" data-i18n="emptyPickBtn">选择模型文件或 ZIP</button>
+              <button class="btn btn-ghost-light" id="btn-empty-library" type="button" data-i18n="emptyLibraryBtn">打开内置示例库</button>
+            </div>
+          </div>
+
+          <div class="stage-empty-card" id="stage-empty-unityfs" hidden>
+            <div class="stage-empty-icon">
+              <svg viewBox="0 0 48 48" width="52" height="52" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round">
+                <path d="M24 6L40 15v18L24 42 8 33V15L24 6z"/>
+                <path d="M24 24l16-9M24 24v18M24 24L8 15"/>
+              </svg>
+            </div>
+            <h2 data-i18n="unityStageHeading">本地解包 UnityFS 资源</h2>
+            <p data-i18n="unityStageSub">支持 .bundle、.ab、.unity3d 和无扩展名 UnityFS；自动解析 CAB 容器、Texture2D、TextAsset 与 GameObject 层级，并识别 Spine 与 Cubism Live2D 模型。</p>
+            <div class="stage-empty-actions">
+              <button class="btn btn-ghost-light" id="btn-stage-unity-folder" type="button" data-i18n="pickFolder">选择目录</button>
+              <button class="btn btn-primary" id="btn-stage-unity-file" type="button" data-i18n="pickBundle">选择 Bundle</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Loading Spinner Overlay -->
+        <div class="stage-loading" id="stage-loading" hidden>
+          <div class="spinner"></div>
+          <span id="stage-loading-text">正在加载模型...</span>
+        </div>
+
+        <!-- Global Drag Overlay -->
+        <div class="drag-overlay" id="drag-overlay" hidden>
+          <div class="drag-overlay-box">
+            <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <div data-i18n="releaseToLoad">松开鼠标即可导入并预览模型</div>
+          </div>
+        </div>
+
+        <!-- Floating Frosted-Glass Quick Panel (like l2d.su 快捷面板) -->
+        <div class="quick-panel" id="quick-panel" hidden>
+          <div class="quick-panel-header" id="quick-panel-drag-handle">
+            <div class="quick-panel-tabs" id="quick-panel-tabs"></div>
+            <button class="quick-close-btn" id="btn-close-quick-panel" type="button" title="关闭快捷面板">×</button>
+          </div>
+          <div class="quick-panel-search-wrap">
+            <input type="text" class="quick-panel-search" id="quick-panel-search" placeholder="搜索..." />
+          </div>
+          <div class="quick-panel-content" id="quick-panel-content"></div>
+          <div class="quick-panel-resize" id="quick-panel-resize" title="拖拽调整高度"></div>
+        </div>
+
+        <!-- Right-Edge Vertical Floating Toolbar (like l2d.su) -->
+        <div class="stage-toolbar" id="stage-toolbar" hidden>
+          <button class="stage-tool-btn" id="st-reset" type="button" title="还原视图 (R)">
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 10a6 6 0 11-1.76-4.24L16 7.5"/><path d="M16 3.5v4h-4"/></svg>
+          </button>
+          <button class="stage-tool-btn" id="st-hitboxes" type="button" title="显示触摸区域 / 骨骼调试 (H)">
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 10.5V5a1.5 1.5 0 013 0v3.5"/><path d="M11.5 7.5a1.5 1.5 0 013 0v3"/><path d="M14.5 9a1.5 1.5 0 013 0v3.5a5 5 0 01-5 5h-2a5 5 0 01-4.3-2.4l-2-3.3a1.4 1.4 0 012.3-1.6l2 2"/></svg>
+          </button>
+          <button class="stage-tool-btn active" id="st-drag" type="button" title="模型拖拽">
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v14M3 10h14M10 3L8 5m2-2l2 2M10 17l-2-2m2 2l2-2M3 10l2-2m-2 2l2 2M17 10l-2-2m2 2l-2 2"/></svg>
+          </button>
+          <button class="stage-tool-btn active" id="st-mouse-follow" type="button" title="鼠标跟随">
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 10s3-5 7.5-5 7.5 5 7.5 5-3 5-7.5 5-7.5-5-7.5-5z"/><circle cx="10" cy="10" r="2.2"/></svg>
+          </button>
+          <button class="stage-tool-btn" id="st-quick-panel" type="button" title="快捷面板">
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M9 4v12M12 8h2.5M12 11h2.5"/></svg>
+          </button>
+          <button class="stage-tool-btn" id="st-screenshot" type="button" title="导出 PNG 截图 (S)">
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5A1.5 1.5 0 015.5 5H7l1.2-1.5h3.6L13 5h1.5A1.5 1.5 0 0116 6.5v8a1.5 1.5 0 01-1.5 1.5h-9A1.5 1.5 0 014 14.5v-8z"/><circle cx="10" cy="10.5" r="2.6"/></svg>
+          </button>
+          <button class="stage-tool-btn" id="st-favorite" type="button" title="收藏当前模型">
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M10 3l2.1 4.4 4.9.7-3.5 3.4.8 4.8L10 14l-4.3 2.3.8-4.8L3 8.1l4.9-.7L10 3z"/></svg>
+          </button>
+        </div>
+
+        <!-- Bottom Action Toast / Hit Feedback Banner -->
+        <div class="stage-banner" id="stage-banner" hidden></div>
+      </section>
+    </main>
+
+    <!-- Right Docked Active Model Inspector Card -->
+    <aside class="inspector-dock" id="inspector-dock" hidden>
+      <div class="active-model-card" id="active-model-card">
+        <div class="active-thumb" id="active-thumb">
+          <span class="thumb-badge" id="active-thumb-badge">L2D</span>
+        </div>
+        <div class="active-meta">
+          <div class="active-tag" id="active-model-tag">LIVE2D CUBISM 4</div>
+          <div class="active-name" id="active-model-name">-</div>
+          <div class="active-sub" id="active-model-sub">-</div>
+        </div>
+        <button class="collapse-btn" id="btn-toggle-inspector" type="button" title="展开/收起右侧检视面板">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6l4 4-4 4"/></svg>
+        </button>
+      </div>
+
+      <div class="inspector-body" id="sidebar-inspector-body">
+        <div class="inspector-tabs" id="sidebar-inspector-tabs"></div>
+        <div class="inspector-search-wrap" id="sidebar-inspector-search-wrap" hidden>
+          <input type="text" class="inspector-search" id="sidebar-inspector-search" placeholder="搜索..." />
+        </div>
+        <div class="inspector-panel-content" id="sidebar-inspector-content"></div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Settings Modal (mirrors l2d.su Settings modal) -->
+  <div class="modal-backdrop" id="settings-modal" hidden>
+    <div class="modal-card settings-modal-card" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h3 data-i18n="settingsTitle">设置</h3>
+        <button class="modal-close-btn" id="btn-close-settings" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="settings-body">
+        <nav class="settings-nav" id="settings-nav">
+          <button class="settings-nav-item active" data-tab="general" type="button" data-i18n="tabGeneral">通用</button>
+          <button class="settings-nav-item" data-tab="display" type="button" data-i18n="tabDisplay">显示与交互</button>
+          <button class="settings-nav-item" data-tab="library" type="button" data-i18n="tabLibrary">本地目录</button>
+          <button class="settings-nav-item" data-tab="about" type="button" data-i18n="tabAbout">关于</button>
+        </nav>
+
+        <div class="settings-content">
+          <!-- Tab 1: General -->
+          <div class="settings-pane" data-pane="general">
+            <div class="setting-group">
+              <div class="setting-group-title" data-i18n="languageTitle">语言</div>
+              <div class="lang-cards" id="settings-lang-cards">
+                <button class="lang-card active" data-lang="zh" type="button">
+                  <span class="lang-code">CN</span>
+                  <span class="lang-name">简体中文</span>
+                </button>
+                <button class="lang-card" data-lang="en" type="button">
+                  <span class="lang-code">EN</span>
+                  <span class="lang-name">English</span>
+                </button>
+                <button class="lang-card" data-lang="ja" type="button">
+                  <span class="lang-code">JP</span>
+                  <span class="lang-name">日本語</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="setting-group">
+              <div class="setting-group-title" data-i18n="displayGroupTitle">显示</div>
+              <div class="setting-row-stack">
+                <div class="setting-label" data-i18n="renderScale">全局渲染倍数</div>
+                <div class="slider-control-row">
+                  <input type="range" id="set-render-scale" min="0.5" max="3" step="0.1" value="1.5" class="range-slider" />
+                  <input type="number" id="set-render-scale-num" min="0.5" max="3" step="0.1" value="1.5" class="num-input" />
+                  <button class="icon-btn-sm" id="btn-reset-render-scale" type="button" title="重置为 1.5">↺</button>
+                </div>
+              </div>
+
+              <label class="toggle-row">
+                <span data-i18n="quickPanel">快捷面板</span>
+                <input type="checkbox" id="set-quick-panel" class="switch-input" />
+                <span class="switch-track"></span>
+              </label>
+
+              <label class="toggle-row">
+                <span data-i18n="partitionLayout">页面分区布局</span>
+                <input type="checkbox" id="set-partition-layout" class="switch-input" checked />
+                <span class="switch-track"></span>
+              </label>
+
+              <label class="toggle-row">
+                <span data-i18n="persistUpload">上传文件持久化到本地库 (Node.js)</span>
+                <input type="checkbox" id="set-persist-upload" class="switch-input" checked />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Tab 2: Display & Interaction -->
+          <div class="settings-pane" data-pane="display" hidden>
+            <div class="setting-group">
+              <div class="setting-group-title" data-i18n="live2dInteractionTitle">Live2D 与 Spine 交互</div>
+              <label class="toggle-row">
+                <span data-i18n="mouseFollow">鼠标跟随</span>
+                <input type="checkbox" id="set-mouse-follow" class="switch-input" checked />
+                <span class="switch-track"></span>
+              </label>
+              <label class="toggle-row">
+                <span data-i18n="breathing">呼吸</span>
+                <input type="checkbox" id="set-breathing" class="switch-input" checked />
+                <span class="switch-track"></span>
+              </label>
+              <label class="toggle-row">
+                <span data-i18n="blinking">自动眨眼</span>
+                <input type="checkbox" id="set-blinking" class="switch-input" checked />
+                <span class="switch-track"></span>
+              </label>
+              <label class="toggle-row">
+                <span data-i18n="modelDrag">模型拖拽</span>
+                <input type="checkbox" id="set-model-drag" class="switch-input" checked />
+                <span class="switch-track"></span>
+              </label>
+              <label class="toggle-row">
+                <span data-i18n="showHitboxes">触摸区域 / 骨骼调试</span>
+                <input type="checkbox" id="set-hitboxes" class="switch-input" />
+                <span class="switch-track"></span>
+              </label>
+              <label class="toggle-row">
+                <span data-i18n="spinePma">Spine 预乘 Alpha (PMA)</span>
+                <input type="checkbox" id="set-spine-pma" class="switch-input" checked />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Tab 3: Local Directories -->
+          <div class="settings-pane" data-pane="library" hidden>
+            <div class="setting-group">
+              <div class="setting-group-title" data-i18n="mountDirTitle">挂载本地磁盘模型目录</div>
+              <p class="setting-desc" data-i18n="mountDirDesc">添加任意本地绝对路径，Node.js 服务端将自动递归扫描其中的 Live2D (.model3.json / .model.json) 和 Spine (.atlas + .json/.skel) 模型。</p>
+              <div class="mount-form">
+                <input type="text" id="mount-dir-path" class="text-input" placeholder="/Users/.../MyLive2DModels" />
+                <button class="btn btn-primary" id="btn-mount-dir" type="button" data-i18n="addDir">添加</button>
+              </div>
+              <div class="mounted-dirs-list" id="mounted-dirs-list"></div>
+              <div class="mt-12">
+                <button class="btn btn-outline" id="btn-rescan-settings" type="button" data-i18n="rescanAll">重新扫描全部目录</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 4: About -->
+          <div class="settings-pane" data-pane="about" hidden>
+            <div class="setting-group">
+              <div class="setting-group-title">AssetViewer · Live2D &amp; Spine Workbench</div>
+              <p class="setting-desc">参考 l2d.su 交互与视觉体验构建的 Node.js + HTML 本地/远程模型预览器。</p>
+              <div class="shortcut-list">
+                <div class="shortcut-item"><kbd>R</kbd> <span>还原视图缩放与位置</span></div>
+                <div class="shortcut-item"><kbd>H</kbd> <span>切换触摸区域 / Spine 骨骼调试</span></div>
+                <div class="shortcut-item"><kbd>S</kbd> <span>导出当前画面 PNG 截图</span></div>
+                <div class="shortcut-item"><kbd>Space</kbd> <span>暂停 / 恢复 Spine 动画</span></div>
+                <div class="shortcut-item"><kbd>F</kbd> <span>切换网页全屏</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- File Preview Modal -->
+  <div class="modal-backdrop" id="file-preview-modal" hidden>
+    <div class="modal-card file-preview-card" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h3 id="file-preview-title">文件预览</h3>
+        <button class="modal-close-btn" id="btn-close-file-preview" type="button">×</button>
+      </div>
+      <div class="file-preview-body" id="file-preview-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-stack" id="toast-stack"></div>
+
+  <!-- Core Runtimes (Served locally by Node.js) -->
+  <script src="/vendor/live2dcubismcore.min.js"></script>
+  <script src="/vendor/live2d.min.js"></script>
+  <script src="/vendor/pixi.min.js"></script>
+  <script src="/vendor/pixi-live2d-display.min.js"></script>
+  <script src="/vendor/jszip.min.js"></script>
+
+  <!-- App Modules -->
+  <script src="/js/i18n.js"></script>
+  <script src="/js/live2d-engine.js"></script>
+  <script src="/js/spine-engine.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

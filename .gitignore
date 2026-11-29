@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Electron build outputs (upload .dmg / .exe to GitHub Releases instead)
+dist/
+
+# Local user data & models
+data/
+models/
+
+# Generated & third-party vendor runtimes
+public/vendor/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/

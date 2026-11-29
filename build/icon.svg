@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#1d4ed8"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#eff6ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#bg)"/>
+  <rect x="74" y="74" width="364" height="364" rx="84" fill="url(#card)"/>
+  <path d="M138 206 L168 128 L218 174 C236 168 256 166 276 168 L330 128 L358 206 C380 228 392 256 388 292 C382 346 334 384 256 384 C178 384 130 346 124 292 C120 256 132 228 138 206 Z" fill="#f7c891" stroke="#334155" stroke-width="18" stroke-linejoin="round"/>
+  <circle cx="206" cy="268" r="19" fill="#1e293b"/>
+  <circle cx="306" cy="268" r="19" fill="#1e293b"/>
+  <path d="M236 306 C246 318 266 318 276 306" fill="none" stroke="#1e293b" stroke-width="18" stroke-linecap="round"/>
+  <path d="M366 184 C398 164 410 132 396 108" fill="none" stroke="#f7c891" stroke-width="34" stroke-linecap="round"/>
+  <path d="M366 184 C398 164 410 132 396 108" fill="none" stroke="#334155" stroke-width="14" stroke-linecap="round"/>
+</svg>
