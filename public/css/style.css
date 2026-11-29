@@ -305,6 +305,78 @@ body.web-fullscreen .stage-card {
   color: var(--text-secondary);
 }
 
+.bundle-batch {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-subtle);
+}
+
+.bundle-batch h2,
+.bundle-batch p {
+  margin: 0;
+}
+
+.bundle-batch h2 {
+  font-size: 14px;
+}
+
+.bundle-batch p,
+.bundle-batch-result {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.bundle-batch-actions,
+.bundle-batch-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.bundle-batch-actions .search-input {
+  flex: 1 0 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.bundle-batch button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.bundle-batch-result {
+  display: grid;
+  gap: 5px;
+}
+
+.bundle-batch-status {
+  justify-content: space-between;
+  color: var(--text);
+}
+
+.bundle-batch progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent);
+}
+
+.bundle-batch-path {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.bundle-batch p.bundle-batch-error {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
 .unityfs-subtabs {
   display: flex;
   border-bottom: 1px solid var(--border);
@@ -2614,6 +2686,10 @@ body.web-fullscreen .stage-card {
 @keyframes toastIn {
   from { opacity: 0; transform: translateY(-8px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+.motion-name-actions {
+  margin-bottom: 6px;
 }
 
 .motion-prefetch-bar {

@@ -4,9 +4,11 @@ const fs = require('fs');
 const multer = require('multer');
 const AdmZip = require('adm-zip');
 const { scanDirectoryRoot, listModelFiles } = require('./lib/scanner');
+const { cleanLive2DMotionNames } = require('./lib/live2d-motion-names');
 const { validateRemoteUrl, scanRemoteUrl } = require('./lib/remote');
 const { httpGet, detectSystemProxyUrl } = require('./lib/net');
 const { parseUnityFS } = require('./lib/unityfs/parser');
+const { BundleBatchExport } = require('./lib/unityfs/batch-export');
 const {
   detectModelsFromAssets,
   buildModelFiles,
@@ -188,6 +190,26 @@ function createApp(options = {}) {
 
   const app = express();
   app.use(express.json({ limit: '10mb' }));
+
+  if (!options.desktop) {
+    const batch = new BundleBatchExport();
+    const localAddresses = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+    const localHosts = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+    app.use('/api/unityfs/batch', (req, res, next) => {
+      const host = req.get('host');
+      if (!localAddresses.has(req.socket.remoteAddress) || !localHosts.has(req.hostname) ||
+          (req.method !== 'GET' && req.get('origin') !== `http://${host}`)) {
+        return res.status(403).json({ error: 'localOnly' });
+      }
+      res.set('Cache-Control', 'no-store');
+      return next();
+    });
+    app.get('/api/unityfs/batch', (req, res) => res.json(batch.state));
+    app.post('/api/unityfs/batch', async (req, res) => res.json(await batch.start(req.body?.source)));
+    app.post('/api/unityfs/batch/cancel', (req, res, next) => {
+      batch.cancel().then((status) => res.json(status), next);
+    });
+  }
 
   // Serve frontend (including public/vendor/*)
   app.use(express.static(PUBLIC_DIR));
@@ -587,6 +609,27 @@ function createApp(options = {}) {
     return res.json({ modelId: model.id, relDir: model.relDir, files });
   });
 
+  app.post('/api/models/:id/clean-motion-names', (req, res) => {
+    if (!req.is('application/json')) return res.status(415).json({ error: 'Expected JSON request' });
+    const model = localModelCache.find((item) => item.id === req.params.id);
+    if (!model) return res.status(404).json({ error: 'Model not found' });
+    if (!['local', 'upload'].includes(model.source) || model.cubismVersion !== 4) {
+      return res.status(400).json({ error: '仅本地 Cubism 3+ 模型支持整理动作文件名' });
+    }
+    const root = rootMap.get(model.rootKey);
+    if (!root) return res.status(404).json({ error: 'Root not found' });
+    try {
+      const otherPaths = localModelCache
+        .filter((item) => item.id !== model.id && item.engine === 'live2d')
+        .map((item) => path.join(rootMap.get(item.rootKey).dir, item.relPath));
+      const result = cleanLive2DMotionNames(root.dir, model.relPath, otherPaths);
+      if (result.renamed) rescanAllModels();
+      return res.json(result);
+    } catch (err) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
   // --- GitHub Private Repo Credentials & Cache APIs ---
   app.get('/api/github/repos', (req, res) => {
     res.json({
@@ -723,52 +766,70 @@ function createApp(options = {}) {
     });
   });
 
-  function deleteLocalModelDiskFiles(model, excludedIds = new Set([model.id])) {
+  function deleteLocalModelDiskFiles(model, excludedIds = new Set([model.id]), attemptedDirs = new Set()) {
     const root = rootMap.get(model.rootKey);
     if (!root) return { removedFiles: 0, freedBytes: 0, error: '无法定位模型所属本地根目录' };
 
     const absRoot = path.resolve(root.dir);
+    const realRoot = fs.realpathSync(absRoot);
     let removedFiles = 0;
     let freedBytes = 0;
+    let failedPaths = 0;
 
     const removeFileSafe = (absPath) => {
       const resolved = path.resolve(absPath);
       if (!resolved.startsWith(absRoot + path.sep) || !fs.existsSync(resolved)) return;
       try {
-        const st = fs.statSync(resolved);
-        if (!st.isFile()) return;
+        const st = fs.lstatSync(resolved);
+        if (!st.isFile() || !fs.realpathSync(resolved).startsWith(realRoot + path.sep)) {
+          failedPaths++;
+          return;
+        }
         fs.unlinkSync(resolved);
+        if (fs.existsSync(resolved)) {
+          failedPaths++;
+          return;
+        }
         removedFiles += 1;
         freedBytes += st.size;
       } catch {
-        // ignore
+        failedPaths++;
       }
     };
 
     const removeDirSafe = (dirPath) => {
       const resolved = path.resolve(dirPath);
-      if (!resolved.startsWith(absRoot + path.sep) || !fs.existsSync(resolved)) return;
-      const walkCount = (d) => {
-        let entries = [];
-        try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
-        for (const ent of entries) {
-          const full = path.join(d, ent.name);
-          if (ent.isDirectory()) walkCount(full);
-          else if (ent.isFile()) {
-            removedFiles += 1;
-            try { freedBytes += fs.statSync(full).size; } catch { /* ignore */ }
+      if (!resolved.startsWith(absRoot + path.sep) || !fs.existsSync(resolved) || attemptedDirs.has(resolved)) return;
+      attemptedDirs.add(resolved);
+      const removeContents = (d) => {
+        try {
+          if (fs.lstatSync(d).isSymbolicLink() || !fs.realpathSync(d).startsWith(realRoot + path.sep)) {
+            failedPaths++;
+            return;
           }
+          for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
+            const full = path.join(d, ent.name);
+            if (ent.isDirectory()) removeContents(full);
+            else if (ent.isFile()) removeFileSafe(full);
+            else failedPaths++;
+          }
+          if (fs.readdirSync(d).length === 0) {
+            fs.rmdirSync(d);
+            if (fs.existsSync(d)) failedPaths++;
+          }
+        } catch {
+          failedPaths++;
         }
       };
-      walkCount(resolved);
-      fs.rmSync(resolved, { recursive: true, force: true });
+      removeContents(resolved);
     };
 
     const pruneEmptyParents = (startDir) => {
       let cur = path.resolve(startDir);
       while (cur.startsWith(absRoot + path.sep) && cur !== absRoot) {
         try {
-          if (fs.existsSync(cur) && fs.readdirSync(cur).length === 0) {
+          if (fs.existsSync(cur) && !fs.lstatSync(cur).isSymbolicLink() &&
+              fs.realpathSync(cur).startsWith(realRoot + path.sep) && fs.readdirSync(cur).length === 0) {
             fs.rmdirSync(cur);
             cur = path.dirname(cur);
           } else {
@@ -783,7 +844,8 @@ function createApp(options = {}) {
     const sameRootRemaining = localModelCache.filter((m) => m.rootKey === model.rootKey && !excludedIds.has(m.id));
     const siblingsInSameDir = sameRootRemaining.filter((m) => (m.relDir || '') === (model.relDir || ''));
 
-    if (siblingsInSameDir.length === 0 && model.relDir) {
+    if (siblingsInSameDir.length === 0 && model.relDir &&
+        !sameRootRemaining.some((m) => (m.relDir || '').startsWith(`${model.relDir}/`))) {
       let targetDir = path.resolve(absRoot, model.relDir);
       if (model.rootKey === 'uploads') {
         const topSeg = model.relDir.split('/')[0];
@@ -841,13 +903,13 @@ function createApp(options = {}) {
       try { if (fs.existsSync(tp)) fs.unlinkSync(tp); } catch { /* ignore */ }
     }
 
-    return { removedFiles, freedBytes };
+    return { removedFiles, freedBytes, failedPaths };
   }
 
   // API: Batch remove local models (e.g. removing an entire folder in the library tree)
   app.post('/api/models/remove-batch', (req, res) => {
     const rawIds = Array.isArray(req.body && req.body.modelIds) ? req.body.modelIds : [];
-    const deleteFiles = req.body && typeof req.body.deleteFiles === 'boolean' ? req.body.deleteFiles : true;
+    const deleteFiles = req.body?.deleteFiles === true;
     const idSet = new Set(rawIds.map(String));
     const targets = localModelCache.filter((m) => idSet.has(m.id));
     if (targets.length === 0) {
@@ -877,8 +939,9 @@ function createApp(options = {}) {
     let removedFiles = 0;
     let freedBytes = 0;
     const targetIdSet = new Set(targets.map((m) => m.id));
+    const attemptedDirs = new Set();
     for (const m of targets) {
-      const r = deleteLocalModelDiskFiles(m, targetIdSet);
+      const r = deleteLocalModelDiskFiles(m, targetIdSet, attemptedDirs);
       removedFiles += r.removedFiles;
       freedBytes += r.freedBytes;
     }
@@ -904,6 +967,7 @@ function createApp(options = {}) {
   app.post('/api/models/clear-cache-batch', (req, res) => {
     const rawIds = Array.isArray(req.body && req.body.modelIds) ? req.body.modelIds : [];
     const idSet = new Set(rawIds.map(String));
+    const imported = localModelCache.filter((m) => m.source === 'upload' && m.rootKey === 'uploads' && idSet.has(m.id));
     const targets = modelCache.filter((m) => m.source === 'github' && idSet.has(m.id));
     let removedFiles = 0;
     let freedBytes = 0;
@@ -913,11 +977,33 @@ function createApp(options = {}) {
       removedFiles += r.removedFiles;
       freedBytes += r.freedBytes;
     }
+    const importedIds = new Set(imported.map((model) => model.id));
+    const attemptedDirs = new Set();
+    let failedPaths = 0;
+    if (imported.length && fs.lstatSync(UPLOADS_DIR).isSymbolicLink()) {
+      return res.status(409).json({ error: '导入缓存目录是链接，无法安全清理' });
+    }
+    for (const model of imported) {
+      try {
+        const result = deleteLocalModelDiskFiles(model, importedIds, attemptedDirs);
+        removedFiles += result.removedFiles;
+        freedBytes += result.freedBytes;
+        failedPaths += result.failedPaths || 0;
+      } catch (error) {
+        failedPaths++;
+        console.warn('导入缓存清理失败', error.message);
+      }
+    }
+    if (imported.length) rescanAllModels();
+    const remainingIds = localModelCache.filter((model) => importedIds.has(model.id)).map((model) => model.id);
     return res.json({
       ok: true,
-      count: targets.length,
+      count: targets.length + imported.length,
       removedFiles,
       freedBytes,
+      failedPaths,
+      remainingIds,
+      models: listPublicModels(),
       cache: getCacheStats(GH_CACHE_DIR),
     });
   });
@@ -932,7 +1018,7 @@ function createApp(options = {}) {
 
     const deleteFilesParam = req.query.deleteFiles !== undefined
       ? req.query.deleteFiles !== '0' && req.query.deleteFiles !== 'false'
-      : (req.body && typeof req.body.deleteFiles === 'boolean' ? req.body.deleteFiles : true);
+      : req.body?.deleteFiles === true;
 
     if (!deleteFilesParam) {
       if (!Array.isArray(appState.hiddenModels)) appState.hiddenModels = [];
@@ -982,13 +1068,28 @@ function createApp(options = {}) {
   });
 
   // API: Upload files / folder / ZIP into local library
-  const upload = multer({
+  const uploadLimits = { files: 500, fileSize: 250 * 1024 * 1024 };
+  const receiveBundleFiles = multer({
     storage: multer.memoryStorage(),
-    limits: {
-      fileSize: 250 * 1024 * 1024,
-      files: 500,
-    },
-  });
+    limits: uploadLimits,
+  }).array('files');
+  const receiveModelFiles = multer({
+    storage: multer.diskStorage({ destination: (req, file, done) => done(null, req.modelUploadDir) }),
+    limits: { fileSize: uploadLimits.fileSize },
+  }).array('files');
+
+  app.get('/api/upload/limits', (req, res) => res.json(uploadLimits));
+
+  function reportUploadError(error, res, next) {
+    if (!(error instanceof multer.MulterError)) return next(error);
+    if (error.code === 'LIMIT_FILE_COUNT') {
+      return res.status(413).json({ code: error.code, limit: uploadLimits.files, error: `单次上传最多 ${uploadLimits.files} 个文件` });
+    }
+    if (error.code === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({ code: error.code, limit: uploadLimits.fileSize, error: `单个上传文件最多 ${uploadLimits.fileSize / (1024 * 1024)} MB` });
+    }
+    return res.status(400).json({ code: error.code, error: '上传表单格式无效' });
+  }
 
   function sanitizeSeg(name) {
     return String(name || 'upload')
@@ -997,8 +1098,8 @@ function createApp(options = {}) {
       .trim() || 'upload';
   }
 
-  function safeExtractZip(buffer, destDir) {
-    const zip = new AdmZip(buffer);
+  function safeExtractZip(zipPath, destDir) {
+    const zip = new AdmZip(zipPath);
     const entries = zip.getEntries();
     const absDest = path.resolve(destDir);
     for (const entry of entries) {
@@ -1015,56 +1116,95 @@ function createApp(options = {}) {
     }
   }
 
-  app.post('/api/upload', upload.array('files'), (req, res) => {
+  function uploadPathParts(relativePath) {
+    return relativePath.replace(/\\/g, '/').split('/')
+      .filter((part) => part && part !== '.' && part !== '..').map(sanitizeSeg);
+  }
+
+  async function prepareUploadedModels(files, relativePaths, stagingDir) {
+    const archives = [];
+    const loose = [];
+    for (const [index, file] of files.entries()) {
+      if (file.originalname.toLowerCase().endsWith('.zip')) {
+        archives.push({ file, name: sanitizeSeg(file.originalname.slice(0, -4)) });
+      } else {
+        const relative = typeof relativePaths[index] === 'string' && relativePaths[index] || file.originalname;
+        const parts = uploadPathParts(relative);
+        if (parts.length) loose.push({ file, parts });
+      }
+    }
+    const looseName = loose.length ? sanitizeSeg(loose[0].parts[0].replace(/\.[^.]+$/, '')) : null;
+    const grouped = archives.length + Number(loose.length > 0) > 1;
+    const groups = new Set();
+    function groupDirectory(name) {
+      if (!grouped) return stagingDir;
+      let unique = name;
+      for (let suffix = 2; groups.has(unique.toLowerCase()); suffix++) unique = `${name}_${suffix}`;
+      groups.add(unique.toLowerCase());
+      return path.join(stagingDir, unique);
+    }
+
+    for (const { file, name } of archives) {
+      const dest = groupDirectory(name);
+      await fs.promises.mkdir(dest, { recursive: true });
+      safeExtractZip(file.path, dest);
+    }
+    if (loose.length) {
+      const dest = groupDirectory(looseName);
+      for (const { file, parts } of loose) {
+        const target = path.resolve(dest, ...parts);
+        if (!target.startsWith(path.resolve(dest) + path.sep)) continue;
+        await fs.promises.mkdir(path.dirname(target), { recursive: true });
+        await fs.promises.rename(file.path, target);
+      }
+    }
+    return looseName || archives[0]?.name || 'upload';
+  }
+
+  app.post('/api/upload', async (req, res) => {
+    let staging;
     try {
+      staging = await fs.promises.mkdtemp(path.join(path.resolve(UPLOADS_DIR), '.model-import-'));
+      req.modelUploadDir = path.join(staging, 'incoming');
+      await fs.promises.mkdir(req.modelUploadDir);
+      if (res.destroyed) return;
+      await new Promise((resolve, reject) => {
+        receiveModelFiles(req, res, (error) => error ? reject(error) : resolve());
+      });
       const files = req.files || [];
       if (files.length === 0) return res.status(400).json({ error: '未收到任何文件' });
 
-      let relativePaths = [];
-      if (req.body && req.body.relativePaths) {
+      const submittedPaths = req.body?.relativePath;
+      let relativePaths = Array.isArray(submittedPaths) ? submittedPaths :
+        typeof submittedPaths === 'string' ? [submittedPaths] : [];
+      if (relativePaths.length === 0 && req.body?.relativePaths) {
         try {
-          relativePaths = JSON.parse(req.body.relativePaths);
+          const supplied = JSON.parse(req.body.relativePaths);
+          if (Array.isArray(supplied)) relativePaths = supplied;
         } catch {
           relativePaths = [];
         }
       }
 
+      const stagedModels = path.join(staging, 'models');
+      await fs.promises.mkdir(stagedModels);
+      const folderName = await prepareUploadedModels(files, relativePaths, stagedModels);
+      if (res.destroyed) return;
       const beforeIds = new Set(modelCache.map((m) => m.id));
-      const stamp = Date.now().toString(36);
-
-      const zipFiles = files.filter((f) => f.originalname.toLowerCase().endsWith('.zip'));
-      const otherFiles = files.filter((f) => !f.originalname.toLowerCase().endsWith('.zip'));
-
-      for (const zf of zipFiles) {
-        const base = sanitizeSeg(zf.originalname.replace(/\.zip$/i, ''));
-        const dest = path.join(UPLOADS_DIR, `${base}_${stamp}`);
-        fs.mkdirSync(dest, { recursive: true });
-        safeExtractZip(zf.buffer, dest);
-      }
-
-      if (otherFiles.length > 0) {
-        const firstRel = relativePaths[0] || otherFiles[0].originalname;
-        const rootFolder = sanitizeSeg(firstRel.split('/')[0].replace(/\.[^.]+$/, ''));
-        const batchDir = path.join(UPLOADS_DIR, `${rootFolder}_${stamp}`);
-        fs.mkdirSync(batchDir, { recursive: true });
-
-        otherFiles.forEach((file) => {
-          const origIdx = files.indexOf(file);
-          const rel = (relativePaths[origIdx] || file.originalname).replace(/\\/g, '/');
-          const safeParts = rel.split('/').filter((p) => p && p !== '.' && p !== '..').map(sanitizeSeg);
-          const target = path.resolve(batchDir, ...safeParts);
-          if (!target.startsWith(path.resolve(batchDir) + path.sep)) return;
-          fs.mkdirSync(path.dirname(target), { recursive: true });
-          fs.writeFileSync(target, file.buffer);
-        });
-      }
-
+      const suffix = path.basename(staging).slice('.model-import-'.length);
+      fs.renameSync(stagedModels, path.join(UPLOADS_DIR, `${folderName}_${suffix}`));
       rescanAllModels();
       const publicModels = listPublicModels();
       const added = publicModels.filter((m) => !beforeIds.has(m.id));
       return res.json({ ok: true, added, models: publicModels });
     } catch (err) {
-      return res.status(500).json({ error: err.message || '上传解析失败' });
+      if (!res.destroyed) return reportUploadError(err, res, (error) => {
+        res.status(500).json({ error: error.message || '上传解析失败' });
+      });
+    } finally {
+      if (staging && path.dirname(staging) === path.resolve(UPLOADS_DIR)) {
+        await fs.promises.rm(staging, { recursive: true, force: true }).catch((error) => console.warn(error.message));
+      }
     }
   });
 
@@ -1183,7 +1323,9 @@ function createApp(options = {}) {
     res.json({ ok: true, ...serializeUnityState() });
   });
 
-  app.post('/api/unityfs/load', upload.array('files'), async (req, res) => {
+  app.post('/api/unityfs/load', (req, res, next) => {
+    receiveBundleFiles(req, res, (error) => error ? reportUploadError(error, res, next) : next());
+  }, async (req, res) => {
     try {
       const files = req.files || [];
       if (files.length === 0) return res.status(400).json({ error: '未收到任何 Bundle 文件' });

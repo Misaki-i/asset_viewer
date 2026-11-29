@@ -207,7 +207,7 @@
         <div class="picker-row">
           <button class="btn btn-outline" id="btn-unityfs-pick-folder" type="button">
             <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 6a2 2 0 012-2h3.5l1.5 2H15a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2V6z"/></svg>
-            <span data-i18n="pickFolder">选择目录</span>
+            <span data-i18n="unityPreviewFolder">预览目录</span>
           </button>
           <button class="btn btn-outline" id="btn-unityfs-pick-files" type="button">
             <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 3h5l4 4v9a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z"/><path d="M11 3v4h4"/></svg>
@@ -221,6 +221,29 @@
           <span id="unityfs-summary-text">已加载 0 个包</span>
           <a class="text-btn" id="btn-unityfs-export-all" href="/api/unityfs/export-zip" download data-i18n="exportAllZip">导出全部 ZIP</a>
         </div>
+
+        <section class="bundle-batch" aria-labelledby="bundle-batch-title">
+          <h2 id="bundle-batch-title" data-i18n="bundleBatchTitle">批量整理</h2>
+          <p data-i18n="bundleBatchHelp">递归查找 Bundle，按资源类型导出到当前目录的 Output。</p>
+          <form id="bundle-batch-form" class="bundle-batch-actions">
+            <input id="bundle-batch-path" class="search-input" type="text" data-i18n-placeholder="bundleBatchPath"
+              data-i18n-aria="bundleBatchPath" aria-label="本机目录的完整路径" spellcheck="false" hidden />
+            <button class="btn btn-primary" id="bundle-batch-start" type="submit" data-i18n="bundleBatchPick">选择目录并整理</button>
+            <button class="btn btn-outline" id="bundle-batch-cancel" type="button" data-i18n="bundleBatchCancel" hidden>停止</button>
+            <button class="btn btn-outline" id="bundle-batch-reveal" type="button" data-i18n="bundleBatchReveal" hidden>打开 Output</button>
+          </form>
+          <div id="bundle-batch-result" class="bundle-batch-result" hidden>
+            <div class="bundle-batch-status">
+              <strong id="bundle-batch-stage" role="status"></strong>
+              <span id="bundle-batch-count"></span>
+            </div>
+            <progress id="bundle-batch-progress" data-i18n-aria="bundleBatchProgress" aria-label="批量整理进度" max="1"></progress>
+            <p id="bundle-batch-file" class="bundle-batch-path" hidden></p>
+            <p id="bundle-batch-counts" hidden></p>
+            <p id="bundle-batch-output" class="bundle-batch-path" hidden></p>
+            <p id="bundle-batch-error" class="bundle-batch-error" role="alert" hidden></p>
+          </div>
+        </section>
 
         <div class="unityfs-subtabs" id="unityfs-subtabs">
           <button class="inspector-tab active" data-utab="detected" type="button">
@@ -365,8 +388,8 @@
             <h2 data-i18n="unityStageHeading">本地解包 UnityFS 资源</h2>
             <p data-i18n="unityStageSub">支持 .bundle、.ab、.unity3d 和无扩展名 UnityFS；自动解析 CAB 容器、Texture2D、TextAsset 与 GameObject 层级，并识别 Spine 与 Cubism Live2D 模型。</p>
             <div class="stage-empty-actions">
-              <button class="btn btn-ghost-light" id="btn-stage-unity-folder" type="button" data-i18n="pickFolder">选择目录</button>
-              <button class="btn btn-primary" id="btn-stage-unity-file" type="button" data-i18n="pickBundle">选择 Bundle</button>
+              <button class="btn btn-primary" id="btn-stage-unity-folder" type="button" data-i18n="bundleBatchFolder">批量整理目录</button>
+              <button class="btn btn-ghost-light" id="btn-stage-unity-file" type="button" data-i18n="pickBundle">选择 Bundle</button>
             </div>
           </div>
         </div>

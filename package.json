@@ -14,18 +14,25 @@
     "build:all": "npm run build:mac && npm run build:win"
   },
   "dependencies": {
-    "adm-zip": "^0.5.16",
+    "adm-zip": "^0.6.1",
     "express": "^4.21.2",
     "lzma": "^2.3.2",
-    "multer": "^1.4.5-lts.1"
+    "multer": "^2.5.0",
+    "pixi-live2d-display": "^0.4.0",
+    "pixi.js": "^6.5.10",
+    "tex-decoder": "2.0.0"
   },
   "devDependencies": {
     "@esotericsoftware/spine-webgl": "^4.2.0",
-    "electron": "35.7.5",
+    "electron": "45.5.0",
     "electron-builder": "^26.0.12",
-    "jszip": "^3.10.1",
-    "pixi-live2d-display": "^0.4.0",
-    "pixi.js": "^6.5.10"
+    "jszip": "^3.10.1"
+  },
+  "overrides": {
+    "pixi-live2d-display": {
+      "gh-pages": "^5.0.0"
+    },
+    "minimatch@>=7.0.0 <11.0.1": "^11.0.1"
   },
   "build": {
     "appId": "com.assetviewer.app",
@@ -39,10 +46,16 @@
       "electron/**/*",
       "lib/**/*",
       "public/**/*",
+      "scripts/export-cubism-motions.js",
+      "scripts/verify-spine-exports.js",
       "server.js",
       "package.json"
     ],
     "extraResources": [
+      {
+        "from": "scripts/export-bundle-assets.py",
+        "to": "batch/export-bundle-assets.py"
+      },
       {
         "from": "models/samples",
         "to": "samples",

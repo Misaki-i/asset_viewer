@@ -33,6 +33,13 @@
   }
 
   const prefs = loadPrefs();
+  let batchState = null;
+  let batchRequest = false;
+  let batchError = null;
+  let batchPoll;
+  let batchVersion = 0;
+  let bundlePreviewLimit = null;
+  let uploadLimits;
   function savePrefs() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
   }
@@ -63,6 +70,7 @@
     batchThumbAbort: false,
     motionPrefetchAbort: null,
     motionPrefetchState: null,
+    motionNamesPending: new Set(),
     loadSeq: 0,
     unityfs: {
       bundles: [],
@@ -146,6 +154,42 @@
     return `${val.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
   }
 
+  async function checkUploadLimits(files, unity = false) {
+    if (!uploadLimits) {
+      try {
+        const res = await fetch('/api/upload/limits');
+        if (!res.ok) return null;
+        uploadLimits = await res.json();
+      } catch {
+        // The upload routes also enforce the limits and return the same error codes.
+        return null;
+      }
+    }
+    if (unity && files.length > uploadLimits.files) return { code: 'LIMIT_FILE_COUNT', limit: uploadLimits.files };
+    if (files.some((file) => file.size > uploadLimits.fileSize)) return { code: 'LIMIT_FILE_SIZE', limit: uploadLimits.fileSize };
+    return null;
+  }
+
+  function uploadLimitMessage(error, unity) {
+    const kind = { LIMIT_FILE_COUNT: 'Count', LIMIT_FILE_SIZE: 'Size' }[error?.code];
+    if (!kind || (!unity && kind === 'Count')) return '';
+    const limit = kind === 'Count' ? error.limit : formatBytes(error.limit);
+    return t(`${unity ? 'unity' : 'library'}Upload${kind}Limit`).replace('{limit}', limit);
+  }
+
+  function explainUploadLimit(error, unity) {
+    const message = uploadLimitMessage(error, unity);
+    if (!message) return false;
+    if (unity) {
+      bundlePreviewLimit = error;
+      renderBundleBatch();
+      focusBundleBatch();
+    } else {
+      showToast(message, 'error');
+    }
+    return true;
+  }
+
   function applyI18n() {
     document.querySelectorAll('[data-i18n]').forEach((el) => {
       const key = el.getAttribute('data-i18n');
@@ -155,6 +199,10 @@
       const key = el.getAttribute('data-i18n-placeholder');
       el.setAttribute('placeholder', t(key));
     });
+    document.querySelectorAll('[data-i18n-aria]').forEach((el) => {
+      el.setAttribute('aria-label', t(el.dataset.i18nAria));
+    });
+    renderBundleBatch();
     updateModeHeader();
     renderInspectorUI();
   }
@@ -301,6 +349,7 @@
     }
     if (mode === 'unityfs') {
       fetchUnityFSState();
+      if (!batchRequest) void pollBundleBatch();
     }
   }
 
@@ -484,7 +533,7 @@
       const del = document.createElement('button');
       del.className = 'row-delete-btn';
       del.type = 'button';
-      del.title = model.source === 'memory' ? '从列表移除临时模型' : '移除本地资源文件';
+      del.title = model.source === 'upload' ? '清除导入缓存' : model.source === 'memory' ? '从列表移除临时模型' : '移除本地资源文件';
       del.innerHTML = '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h11M8 6V4.5A1 1 0 019 3.5h2a1 1 0 011 1V6M6 6l.7 9.2a1.3 1.3 0 001.3 1.3h4a1.3 1.3 0 001.3-1.3L14 6"/></svg>';
       del.addEventListener('click', (ev) => {
         ev.stopPropagation();
@@ -589,7 +638,9 @@
       const isSingleGhTopBucket = Boolean(node.isTopBucket && localModels.length === 0 && ghRepoIds.size === 1);
 
       let actionTitle = '';
-      if (localModels.length > 0) {
+      if (localModels.some((model) => model.source === 'upload')) {
+        actionTitle = `清除文件夹「${node.name}」下的导入缓存`;
+      } else if (localModels.length > 0) {
         actionTitle = `移除文件夹「${node.name}」下的本地资源 (${localModels.length})`;
       } else if (isSingleGhTopBucket && state.libraryFilter !== 'cached') {
         actionTitle = `移除 GitHub 仓库「${node.name}」或清空其缓存`;
@@ -639,7 +690,7 @@
             <span class="folder-model-name" title="${escapeHtml(m.name)}">${escapeHtml(labelText)}</span>
             ${m.cached ? `<span class="badge badge-cached">${escapeHtml(t('filterCached'))}</span>` : ''}
             ${m.source === 'github' && m.cached ? `<button class="row-clear-cache-btn" type="button" title="清除此模型缓存"><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h11M8 6V4.5A1 1 0 019 3.5h2a1 1 0 011 1V6M6 6l.7 9.2a1.3 1.3 0 001.3 1.3h4a1.3 1.3 0 001.3-1.3L14 6"/></svg></button>` : ''}
-            ${isLocalRemovable ? `<button class="row-delete-btn" type="button" title="${m.source === 'memory' ? '从列表移除临时模型' : '移除本地资源文件'}"><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h11M8 6V4.5A1 1 0 019 3.5h2a1 1 0 011 1V6M6 6l.7 9.2a1.3 1.3 0 001.3 1.3h4a1.3 1.3 0 001.3-1.3L14 6"/></svg></button>` : ''}
+            ${isLocalRemovable ? `<button class="row-delete-btn" type="button" title="${m.source === 'upload' ? '清除导入缓存' : m.source === 'memory' ? '从列表移除临时模型' : '移除本地资源文件'}"><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h11M8 6V4.5A1 1 0 019 3.5h2a1 1 0 011 1V6M6 6l.7 9.2a1.3 1.3 0 001.3 1.3h4a1.3 1.3 0 001.3-1.3L14 6"/></svg></button>` : ''}
             ${state.favorites.has(m.id) ? '<span style="color:#f59e0b;font-size:11px;">★</span>' : ''}
           `;
           const clearBtn = item.querySelector('.row-clear-cache-btn');
@@ -836,13 +887,46 @@
       );
       localBtn.hidden = !canRemoveLocal;
       if (canRemoveLocal) {
-        localBtn.title = m.source === 'memory' ? '从列表移除当前临时模型' : '移除当前本地资源文件';
+        localBtn.title = m.source === 'upload' ? '清除当前模型导入缓存' : m.source === 'memory' ? '从列表移除当前临时模型' : '移除当前本地资源文件';
       }
+    }
+  }
+
+  async function clearImportedCache(models, name) {
+    const confirmed = await openConfirmDialog({
+      title: '清除导入缓存',
+      message: `确定清除「${name}」中 ${models.length} 个模型的导入副本吗？之后可从原目录重新导入。`,
+      confirmText: '清除缓存',
+    });
+    if (!confirmed) return;
+    try {
+      const res = await fetch('/api/models/clear-cache-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ modelIds: models.map((model) => model.id) }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '清除缓存失败');
+      state.libraryModels = data.models;
+      if (models.some((model) => model.id === state.activeModel?.id) &&
+          !state.libraryModels.some((model) => model.id === state.activeModel?.id)) unloadCurrentModel();
+      renderModelLists();
+      const result = `${data.removedFiles} 个文件，释放 ${formatBytes(data.freedBytes)}`;
+      if (data.failedPaths || data.remainingIds.length) {
+        showToast(`缓存未清理完（已删除 ${result}）。请检查文件权限或占用情况。`, 'error');
+      } else if (data.removedFiles) {
+        showToast(`已清除「${name}」的导入缓存（${result}）`, 'success');
+      } else {
+        showToast(`「${name}」暂无可清理的导入缓存`, 'info');
+      }
+    } catch (error) {
+      showToast(`清除缓存失败：${error.message}`, 'error');
     }
   }
 
   async function removeLocalModel(model) {
     if (!model || model.source === 'github') return;
+    if (model.source === 'upload') return clearImportedCache([model], model.name);
 
     if (model.source === 'memory') {
       const ok = await openConfirmDialog({
@@ -861,13 +945,12 @@
     }
 
     const loc = [model.rootLabel, model.relDir].filter(Boolean).join(' / ');
-    const defaultDeleteDisk = model.source !== 'sample';
     const ans = await openConfirmDialog({
       title: '移除本地资源文件',
       message: `确定要移除本地模型「${model.name}」吗？${loc ? `\n位置：${loc}` : ''}`,
       confirmText: '确认移除',
       checkboxLabel: '同时从磁盘永久删除该模型的本地文件（不可恢复）',
-      checkboxChecked: defaultDeleteDisk,
+      checkboxChecked: false,
     });
     if (!ans || !ans.confirmed) return;
 
@@ -903,6 +986,8 @@
   async function handleFolderRemoveAction(node) {
     const nodeModels = collectModelsInTreeNode(node);
     if (nodeModels.length === 0) return;
+    const imported = nodeModels.filter((model) => model.source === 'upload');
+    if (imported.length) return clearImportedCache(imported, node.name);
 
     const localModels = nodeModels.filter((m) => m.source !== 'github');
     const cachedGhModels = nodeModels.filter((m) => m.source === 'github' && m.cached);
@@ -929,13 +1014,12 @@
         return;
       }
 
-      const allSamples = diskModels.every((m) => m.source === 'sample');
       const ans = await openConfirmDialog({
         title: '移除本地文件夹',
         message: `确定要移除文件夹「${node.name}」下的全部 ${localModels.length} 个本地模型吗？`,
         confirmText: '确认移除',
         checkboxLabel: '同时从磁盘永久删除文件夹内这些模型的本地文件（不可恢复）',
-        checkboxChecked: !allSamples,
+        checkboxChecked: false,
       });
       if (!ans || !ans.confirmed) return;
 
@@ -1314,7 +1398,7 @@
     return result;
   }
 
-  async function loadModel(model) {
+  async function loadModel(model, { refreshEntry = false } = {}) {
     const seq = ++state.loadSeq;
     stopBackgroundMotionPrefetch();
     let lastPrefetchError = '';
@@ -1365,7 +1449,12 @@
       if (model.engine === 'live2d') {
         spineCanvas.hidden = true;
         live2dCanvas.hidden = false;
-        const source = model.localFiles || withGhRev(model.entryUrl);
+        let source = model.localFiles || withGhRev(model.entryUrl);
+        if (refreshEntry && typeof source === 'string') {
+          const entryUrl = new URL(source, location.href);
+          entryUrl.searchParams.set('motionNames', Date.now().toString(36));
+          source = entryUrl.href;
+        }
         inspectorData = await live2dEngine.load(source);
         if (seq !== state.loadSeq) return;
         state.sidebarTab = 'motions';
@@ -1470,6 +1559,43 @@
     renderInspectorTarget('quick', $('quick-panel-tabs'), $('quick-panel-content'), state.quickTab, state.quickSearch);
   }
 
+  async function cleanMotionNames(model) {
+    if (state.motionNamesPending.has(model.id)) return;
+    const confirmed = await openConfirmDialog({
+      title: t('cleanMotionNames'),
+      message: t('cleanMotionNamesPrompt'),
+      confirmText: t('cleanMotionNames'),
+      cancelText: t('cleanMotionNamesCancel'),
+    });
+    if (!confirmed || state.motionNamesPending.has(model.id)) return;
+    const loadSeq = state.loadSeq;
+    state.motionNamesPending.add(model.id);
+    renderInspectorUI();
+    try {
+      const res = await fetch(`/api/models/${encodeURIComponent(model.id)}/clean-motion-names`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.error || res.status);
+      const message = result.renamed
+        ? t('cleanMotionNamesDone').replace('{count}', result.renamed)
+        : t('cleanMotionNamesNone');
+      const skipped = result.skipped ? ` ${t('cleanMotionNamesSkipped').replace('{count}', result.skipped)}` : '';
+      const retained = result.retained ? ` ${t('cleanMotionNamesRetained').replace('{count}', result.retained)}` : '';
+      showToast(message + skipped + retained, result.renamed ? 'success' : 'info');
+      if (result.renamed && state.activeModel?.id === model.id && loadSeq === state.loadSeq) {
+        await loadModel(model, { refreshEntry: true });
+      }
+    } catch (error) {
+      showToast(`${t('cleanMotionNamesFailed')} ${error.message}`, 'error');
+    } finally {
+      state.motionNamesPending.delete(model.id);
+      renderInspectorUI();
+    }
+  }
+
   function renderInspectorTarget(scope, tabsContainer, contentContainer, activeTab, searchQuery) {
     const tabs = getTabsForEngine(state.activeEngine);
     tabsContainer.innerHTML = '';
@@ -1500,6 +1626,19 @@
 
     if (state.activeEngine === 'live2d') {
       if (activeTab === 'motions') {
+        const model = state.activeModel;
+        if (model.cubismVersion === 4 && ['local', 'upload'].includes(model.source) && data.motions?.length) {
+          const actions = document.createElement('div');
+          actions.className = 'motion-name-actions';
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'btn-mini-outline';
+          button.disabled = state.motionNamesPending.has(model.id);
+          button.textContent = t('cleanMotionNames');
+          button.addEventListener('click', () => cleanMotionNames(model));
+          actions.appendChild(button);
+          contentContainer.appendChild(actions);
+        }
         const pf = state.motionPrefetchState;
         if (pf && state.activeModel && pf.modelId === state.activeModel.id && pf.done < pf.total) {
           const pct = pf.total > 0 ? Math.min(100, Math.round((pf.done / pf.total) * 100)) : 0;
@@ -1513,7 +1652,7 @@
         }
         const list = (data.motions || []).filter((m) => !q || `${m.name} ${m.group}`.toLowerCase().includes(q));
         if (list.length === 0) {
-          contentContainer.innerHTML = `<div class="empty-mini">${t('noItems')}</div>`;
+          contentContainer.insertAdjacentHTML('beforeend', `<div class="empty-mini">${t('noItems')}</div>`);
           return;
         }
         list.forEach((m, idx) => {
@@ -1529,7 +1668,7 @@
             ${isActive ? '<span class="motion-progress-bar"><span class="motion-progress-fill"></span></span>' : ''}
           `;
           btn.addEventListener('click', () => {
-            live2dEngine.playMotion(m.group, m.index);
+            live2dEngine.playMotion(m.group, m.index, { repeat: true });
             renderInspectorUI();
           });
           contentContainer.appendChild(btn);
@@ -1882,6 +2021,115 @@
   }
 
   // --- UnityFS (AssetsStudio) Module ---
+  function focusBundleBatch() {
+    const input = $('bundle-batch-path');
+    const start = $('bundle-batch-start');
+    $('bundle-batch-form').scrollIntoView({ block: 'nearest' });
+    if (!input.hidden && !input.disabled) input.focus({ preventScroll: true });
+    else if (!start.disabled) start.focus({ preventScroll: true });
+  }
+
+  async function bundleBatchCall(action, source) {
+    const desktop = window.assetViewerBatch;
+    if (desktop) return desktop[action]();
+    const isStatus = action === 'status';
+    const res = await fetch(`/api/unityfs/batch${action === 'cancel' ? '/cancel' : ''}`, isStatus ? undefined : {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source }),
+    });
+    const result = await res.json();
+    if (!res.ok) throw new Error(result.error || res.statusText);
+    return result;
+  }
+
+  async function pollBundleBatch() {
+    clearTimeout(batchPoll);
+    const version = ++batchVersion;
+    try {
+      const status = await bundleBatchCall('status');
+      if (version !== batchVersion) return;
+      batchState = status;
+    } catch (error) {
+      if (version !== batchVersion) return;
+      batchError = { reason: error.message === 'localOnly' ? 'localOnly' : 'workerError' };
+    }
+    renderBundleBatch();
+    if (batchState?.running) batchPoll = setTimeout(pollBundleBatch, 650);
+  }
+
+  async function runBundleBatchAction(action) {
+    if (batchRequest) return;
+    clearTimeout(batchPoll);
+    batchVersion++;
+    batchRequest = true;
+    batchError = null;
+    renderBundleBatch();
+    try {
+      const result = await bundleBatchCall(action, $('bundle-batch-path').value.trim());
+      if (action === 'pick' && result.state) {
+        batchState = result.state;
+        bundlePreviewLimit = null;
+      }
+      if (action === 'cancel' && result) batchState = result;
+      if (result?.error) batchError = { reason: result.error, diagnostics: result.diagnostics };
+    } catch (error) {
+      batchError = { reason: error.message === 'localOnly' ? 'localOnly' : 'workerError', diagnostics: error.message };
+    } finally {
+      batchRequest = false;
+      renderBundleBatch();
+      if (batchState?.running || batchError?.reason === 'busy') void pollBundleBatch();
+    }
+  }
+
+  function renderBundleBatch() {
+    const desktop = Boolean(window.assetViewerBatch);
+    const status = batchState;
+    const running = Boolean(status?.running);
+    const error = batchError || (status?.phase === 'error' ? status : null);
+    const localOnly = error?.reason === 'localOnly';
+    const start = $('bundle-batch-start');
+    start.textContent = t(desktop ? 'bundleBatchPick' : 'bundleBatchStart');
+    start.disabled = running || batchRequest || localOnly;
+    const input = $('bundle-batch-path');
+    input.hidden = desktop || localOnly;
+    input.disabled = running || batchRequest;
+    const cancel = $('bundle-batch-cancel');
+    cancel.hidden = !running;
+    cancel.disabled = batchRequest || status?.phase === 'stopping';
+    const reveal = $('bundle-batch-reveal');
+    reveal.hidden = !desktop || !(status?.reports || status?.done);
+    reveal.disabled = batchRequest;
+    $('bundle-batch-result').hidden = !status && !error && !bundlePreviewLimit;
+    $('bundle-batch-stage').textContent = status ? t(`bundleBatch_${status.phase}`) : '';
+    const completed = status?.total ? `${status.done} / ${status.total}` : '';
+    $('bundle-batch-count').textContent = completed;
+    const progress = $('bundle-batch-progress');
+    progress.hidden = !status || (!running && !completed);
+    if (completed) {
+      progress.max = status.total;
+      progress.value = status.done;
+    } else {
+      progress.removeAttribute('value');
+    }
+    const fields = [
+      ['live2d_models', 'Live2D'], ['live2d_motions', t('bundleBatchMotions')], ['spine_models', 'Spine'],
+      ['restored_paintings', t('bundleBatchPaintings')], ['textures', t('bundleBatchTextures')], ['sprites', t('bundleBatchSprites')],
+    ];
+    const counts = fields.filter(([key]) => status?.counts?.[key]).map(([key, label]) => `${label} ${status.counts[key]}`);
+    if (status?.failed) counts.push(`${t('bundleBatchFailed')} ${status.failed}`);
+    if (status?.reports && (status.issues || status.validationProblems || status.unverifiedSpine)) counts.push(t('bundleBatchSeeReports'));
+    for (const [id, value] of [
+      ['bundle-batch-file', running ? status?.last || status?.source : ''],
+      ['bundle-batch-counts', counts.join(' · ')],
+      ['bundle-batch-output', status?.reports || status?.done ? status.output : ''],
+      ['bundle-batch-error', error ? t(`bundleBatch_${error.reason}`) : (status?.lastError || uploadLimitMessage(bundlePreviewLimit, true))],
+    ]) {
+      const field = $(id);
+      field.textContent = value || '';
+      field.hidden = !value;
+    }
+    $('bundle-batch-error').title = error?.diagnostics || '';
+  }
+
   async function fetchUnityFSState() {
     try {
       const res = await fetch('/api/unityfs/state');
@@ -1912,12 +2160,18 @@
 
     setLoading(true, t('parsingUnityFS'));
     try {
+      if (explainUploadLimit(await checkUploadLimits(files, true), true)) return;
       const form = new FormData();
       files.forEach((f) => form.append('files', f, f.name));
       const res = await fetch('/api/unityfs/load', { method: 'POST', body: form });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'UnityFS 解析失败');
+      if (!res.ok) {
+        if (explainUploadLimit(data, true)) return;
+        throw new Error(data.error || 'UnityFS 解析失败');
+      }
 
+      bundlePreviewLimit = null;
+      renderBundleBatch();
       applyUnityFSData(data);
       const detCount = (data.detectedModels || []).length;
       const assetCount = (data.assets || []).length;
@@ -2161,6 +2415,31 @@
   }
 
   // Upload / Drop / Local File Parsing
+  function uploadModelFiles(files) {
+    const form = new FormData();
+    for (const file of files) {
+      form.append('files', file, file.name);
+      form.append('relativePath', file.webkitRelativePath || file._relativePath || file.name);
+    }
+    return new Promise((resolve, reject) => {
+      const request = new XMLHttpRequest();
+      request.open('POST', '/api/upload');
+      request.responseType = 'json';
+      request.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          setLoading(true, t('uploadingFiles'), {
+            pct: event.loaded / event.total * 100,
+            detail: `${formatBytes(event.loaded)} / ${formatBytes(event.total)}`,
+          });
+        }
+      };
+      request.upload.onload = () => setLoading(true, t('finalizingModelImport'));
+      request.onload = () => resolve({ ok: request.status >= 200 && request.status < 300, data: request.response || {} });
+      request.onerror = request.onabort = () => reject(new Error(t('modelUploadInterrupted')));
+      request.send(form);
+    });
+  }
+
   async function handleIncomingFiles(fileList) {
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
@@ -2169,17 +2448,12 @@
     if (prefs.persistUpload) {
       setLoading(true, t('uploadingFiles'));
       try {
-        const form = new FormData();
-        const relPaths = [];
-        files.forEach((f) => {
-          form.append('files', f, f.name);
-          relPaths.push(f.webkitRelativePath || f._relativePath || f.name);
-        });
-        form.append('relativePaths', JSON.stringify(relPaths));
-
-        const res = await fetch('/api/upload', { method: 'POST', body: form });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || '导入失败');
+        if (explainUploadLimit(await checkUploadLimits(files), false)) return;
+        const { ok, data } = await uploadModelFiles(files);
+        if (!ok) {
+          if (explainUploadLimit(data, false)) return;
+          throw new Error(data.error || '导入失败');
+        }
 
         state.libraryModels = data.models || [];
         renderModelLists();
@@ -2828,9 +3102,18 @@
     $('unityfs-dropzone').addEventListener('click', () => $('input-unityfs-files').click());
     $('btn-unityfs-pick-folder').addEventListener('click', () => $('input-unityfs-folder').click());
     $('btn-unityfs-pick-files').addEventListener('click', () => $('input-unityfs-files').click());
-    $('btn-stage-unity-folder').addEventListener('click', () => $('input-unityfs-folder').click());
+    $('btn-stage-unity-folder').addEventListener('click', () => {
+      if (window.assetViewerBatch) void runBundleBatchAction('pick');
+      else focusBundleBatch();
+    });
     $('btn-stage-unity-file').addEventListener('click', () => $('input-unityfs-files').click());
     $('btn-unityfs-reset').addEventListener('click', resetUnityFSSession);
+    $('bundle-batch-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      void runBundleBatchAction('pick');
+    });
+    $('bundle-batch-cancel').addEventListener('click', () => void runBundleBatchAction('cancel'));
+    $('bundle-batch-reveal').addEventListener('click', () => void runBundleBatchAction('reveal'));
 
     $('input-unityfs-folder').addEventListener('change', (e) => {
       handleUnityFSFiles(e.target.files);
@@ -3221,6 +3504,7 @@
     bindUI();
     initQuickPanelInteractions();
     applyLayoutAndSettingsUI();
+    if (prefs.mode === 'unityfs') void pollBundleBatch();
     await fetchLibrary(false);
   }
 

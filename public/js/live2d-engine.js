@@ -29,6 +29,8 @@ class Live2DEngine {
     this.activeMotionKey = null;
     this.activeMotionStart = 0;
     this.activeMotionDuration = 3000;
+    this.selectedMotion = null;
+    this.pendingMotion = null;
     this.activeExpression = null;
     this.hitboxCandidates = [];
     this.lastVisibleHitboxes = [];
@@ -172,25 +174,36 @@ class Live2DEngine {
       });
     }
 
-    // Track motion starts
-    if (model.internalModel && model.internalModel.motionManager) {
-      const mm = model.internalModel.motionManager;
-      if (typeof mm.on === 'function') {
-        mm.on('motionStart', (group, index) => {
-          this.activeMotionKey = `${group}::${index}`;
-          this.activeMotionStart = performance.now();
-          this.activeMotionDuration = this._estimateCurrentMotionDuration() || 3500;
-          if (this.callbacks.onMotionStart) {
-            this.callbacks.onMotionStart(group, index);
-          }
-        });
-      }
-    }
-
+    this._bindMotionPlayback(model);
     return this.getInspectorData();
   }
 
+  _bindMotionPlayback(model) {
+    const manager = model.internalModel?.motionManager;
+    if (!manager) return;
+    const shouldRequestIdle = manager.state.shouldRequestIdleMotion.bind(manager.state);
+    manager.state.shouldRequestIdleMotion = () => !this.selectedMotion && shouldRequestIdle();
+    manager.on('motionFinish', () => {
+      const selection = this.selectedMotion;
+      // The SDK clears the finished motion's reservation after emitting this event.
+      queueMicrotask(() => {
+        if (this.model === model && selection && this.selectedMotion === selection && !this.pendingMotion) {
+          void this._startMotion(model, selection.group, selection.index);
+        }
+      });
+    });
+    manager.on('motionStart', (group, index) => {
+      if (this.model !== model) return;
+      this.activeMotionKey = `${group}::${index}`;
+      this.activeMotionStart = performance.now();
+      this.activeMotionDuration = this._estimateCurrentMotionDuration() || 3500;
+      this.callbacks.onMotionStart?.(group, index);
+    });
+  }
+
   unload() {
+    this.selectedMotion = null;
+    this.pendingMotion = null;
     if (this.model) {
       try {
         this.app.stage.removeChild(this.model);
@@ -414,16 +427,39 @@ class Live2DEngine {
     return { motions, expressions, parameters, parts, hitAreas };
   }
 
-  async playMotion(group, index) {
+  playMotion(group, index, { repeat = false } = {}) {
     if (!this.model) return;
-    this.activeMotionKey = `${group}::${index}`;
-    this.activeMotionStart = performance.now();
+    if (repeat) {
+      this.selectedMotion = { group, index };
+      if (this.pendingMotion?.group === group && this.pendingMotion.index === index) return;
+      if (!this.pendingMotion && this.activeMotionKey === `${group}::${index}` &&
+          !this.model.internalModel.motionManager.isFinished()) return;
+    }
+    return this._startMotion(this.model, group, index);
+  }
+
+  async _startMotion(model, group, index) {
+    const request = { group, index };
+    this.pendingMotion = request;
+    let started = false;
     try {
       const priority = PIXI.live2d.MotionPriority ? PIXI.live2d.MotionPriority.FORCE : 3;
-      await this.model.motion(group, index, priority);
-      this.activeMotionDuration = this._estimateCurrentMotionDuration() || 3500;
+      started = await model.motion(group, index, priority);
     } catch (err) {
       console.warn('Motion playback error:', err);
+    } finally {
+      if (this.pendingMotion === request) {
+        this.pendingMotion = null;
+        if (started) this.activeMotionDuration = this._estimateCurrentMotionDuration() || 3500;
+        const selection = this.selectedMotion;
+        if (!started && selection) {
+          if (selection.group === group && selection.index === index) {
+            if (model.internalModel.motionManager.isFinished()) this.selectedMotion = null;
+          } else if (model.internalModel.motionManager.isFinished()) {
+            void this._startMotion(model, selection.group, selection.index);
+          }
+        }
+      }
     }
   }
 

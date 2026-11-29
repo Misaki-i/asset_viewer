@@ -1,6 +1,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const { parseUnityFS } = require('../lib/unityfs/parser');
 const { detectModelsFromAssets, buildModelFiles, buildZipBufferFromFiles } = require('../lib/unityfs/assembler');
 const { decompressLZ4Block, decodeTexture2D, encodePNG } = require('../lib/unityfs/compress');
@@ -356,11 +357,21 @@ async function runTests() {
   const zipBuf = buildZipBufferFromFiles(builtFiles);
   assert.strictEqual(zipBuf.subarray(0, 2).toString('ascii'), 'PK');
 
+  // ASTC void-extent block contains a constant RGBA color and a smaller edge image.
+  const astc = Buffer.from('fcfdffffffffffff00110033007700ff', 'hex');
+  const decoded = decodeTexture2D(astc, 3, 2, 48);
+  assert.strictEqual(decoded.supported, true);
+  assert.deepStrictEqual(decoded.rgba, Buffer.from('113377ff'.repeat(6), 'hex'));
+  assert.strictEqual(decodeTexture2D(astc.subarray(0, 15), 3, 2, 48).supported, false);
+
   // 3. Test live Express /api/unityfs/* routes end-to-end
+  const tempRoot = fs.realpathSync(os.tmpdir());
+  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(tempRoot, 'av-ufs-test-')));
+  assert.strictEqual(path.dirname(scratch), tempRoot);
   const { server, url } = await startServer({
     port: 0,
-    uploadsDir: '/tmp/av-ufs-test-uploads',
-    dataDir: '/tmp/av-ufs-test-data',
+    uploadsDir: path.join(scratch, 'uploads'),
+    dataDir: path.join(scratch, 'data'),
   });
   try {
     const form = new FormData();
@@ -370,6 +381,45 @@ async function runTests() {
     assert.strictEqual(loadRes.status, 200);
     assert.strictEqual(loadJson.loadedCount, 1);
     assert.strictEqual(loadJson.detectedModels.length, 1);
+
+    const limits = await (await fetch(`${url}/api/upload/limits`)).json();
+    const oversize = new FormData();
+    for (let i = 0; i <= limits.files; i++) oversize.append('files', new Blob(['fixture']), `${i}.bundle`);
+    const rejected = await fetch(`${url}/api/unityfs/load`, { method: 'POST', body: oversize });
+    assert.strictEqual(rejected.status, 413);
+    const details = await rejected.json();
+    assert.strictEqual(details.code, 'LIMIT_FILE_COUNT');
+    assert.strictEqual(details.limit, limits.files);
+    const afterRejected = await (await fetch(`${url}/api/unityfs/state`)).json();
+    assert.strictEqual(afterRejected.bundles.length, 1);
+
+    // The viewer imports a complete model even when its files cross the Bundle preview limit.
+    const modelForm = new FormData();
+    const modelFolder = '角色集/多动作';
+    const appendModelFile = (relativePath, buffer) => {
+      modelForm.append('files', new Blob([buffer]), path.posix.basename(relativePath));
+      modelForm.append('relativePath', `${modelFolder}/${relativePath}`);
+    };
+    const motions = Array.from({ length: limits.files + 1 }, (_, index) => ({ File: `motions/动作_${index}.motion3.json` }));
+    for (const motion of motions) appendModelFile(motion.File, '{}');
+    appendModelFile('多动作.moc3', builtFiles.find((file) => file.relPath.endsWith('.moc3')).buffer);
+    appendModelFile('textures/texture_00.png', pngTest);
+    appendModelFile('多动作.model3.json', JSON.stringify({ Version: 3, FileReferences: {
+      Moc: '多动作.moc3', Textures: ['textures/texture_00.png'], Motions: { Actions: motions },
+    } }));
+    const uploadRes = await fetch(`${url}/api/upload`, { method: 'POST', body: modelForm });
+    const uploaded = await uploadRes.json();
+    assert.strictEqual(uploadRes.status, 200, JSON.stringify(uploaded));
+    assert.strictEqual(uploaded.added.length, 1);
+    assert.strictEqual(uploaded.added[0].meta.motions, motions.length);
+    assert.strictEqual(uploaded.added[0].meta.fileCount, motions.length + 3);
+    const modelURL = new URL(uploaded.added[0].entryUrl, url);
+    const manifestRes = await fetch(modelURL);
+    assert.strictEqual(manifestRes.status, 200);
+    const manifest = await manifestRes.json();
+    for (const relativePath of [manifest.FileReferences.Moc, manifest.FileReferences.Textures[0], motions.at(-1).File]) {
+      assert.strictEqual((await fetch(new URL(relativePath, modelURL))).status, 200);
+    }
 
     const texAsset = loadJson.assets.find((a) => a.className === 'Texture2D');
     assert(texAsset, 'Texture2D should be listed');
@@ -389,11 +439,10 @@ async function runTests() {
     assert.strictEqual(resetJson.bundles.length, 0);
 
     console.log('ALL UNITYFS TESTS PASSED!');
-    console.log('Verified: LZ4, DXT5/RGBA32->PNG, UnityFS v7, SerializedFile v21 TypeTree, .resS streaming, GameObject hierarchy, Live2D auto-assembly, and all /api/unityfs/* endpoints.');
+    console.log('Verified: LZ4, DXT5/RGBA32/ASTC->PNG, UnityFS v7, SerializedFile v21 TypeTree, .resS streaming, GameObject hierarchy, Live2D auto-assembly, and all /api/unityfs/* endpoints.');
   } finally {
     server.close();
-    fs.rmSync('/tmp/av-ufs-test-uploads', { recursive: true, force: true });
-    fs.rmSync('/tmp/av-ufs-test-data', { recursive: true, force: true });
+    fs.rmSync(scratch, { recursive: true, force: true });
   }
 }
 

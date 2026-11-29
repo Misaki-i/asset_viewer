@@ -1,10 +1,40 @@
-const { app, BrowserWindow, shell, Menu } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, shell, Menu } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { startServer } = require('../server');
+const { BundleBatchExport } = require('../lib/unityfs/batch-export');
 
 let mainWindow = null;
 let serverHandle = null;
+const batchScripts = path.join(__dirname, '..', 'scripts');
+const batchExport = new BundleBatchExport(batchScripts, app.isPackaged
+  ? path.join(process.resourcesPath, 'batch', 'export-bundle-assets.py')
+  : undefined);
+
+function bindBatchExport() {
+  const handlers = {
+    status: () => batchExport.state,
+    async pick() {
+      if (batchExport.task) return { error: 'busy' };
+      const result = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory'] });
+      return result.canceled ? {} : batchExport.start(result.filePaths[0]);
+    },
+    cancel: () => batchExport.cancel(),
+    async reveal() {
+      const output = batchExport.state?.output;
+      if (!output || !fs.existsSync(output)) return { error: 'selectDirectory' };
+      const error = await shell.openPath(output);
+      return error ? { error: 'workerError', diagnostics: error } : {};
+    },
+  };
+  for (const [name, handler] of Object.entries(handlers)) {
+    ipcMain.handle(`bundle-batch:${name}`, (event) => {
+      if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame ||
+          new URL(event.senderFrame.url).origin !== serverHandle?.url) throw new Error('Invalid batch export request');
+      return handler();
+    });
+  }
+}
 
 function resolveRuntimeDirs() {
   if (!app.isPackaged) {
@@ -115,6 +145,7 @@ async function createMainWindow() {
     port: 0, // pick an available local port automatically
     host: '127.0.0.1',
     ...dirs,
+    desktop: true,
   });
 
   mainWindow = new BrowserWindow({
@@ -126,6 +157,7 @@ async function createMainWindow() {
     backgroundColor: '#eef2f7',
     show: false,
     webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
     },
@@ -151,6 +183,7 @@ async function createMainWindow() {
 
 app.whenReady().then(async () => {
   buildAppMenu();
+  bindBatchExport();
   await createMainWindow();
 
   app.on('activate', async () => {
@@ -166,7 +199,17 @@ app.on('window-all-closed', () => {
   }
 });
 
-app.on('before-quit', () => {
+let stoppingForQuit = false;
+app.on('before-quit', (event) => {
+  if (batchExport.task) {
+    event.preventDefault();
+    if (!stoppingForQuit) {
+      stoppingForQuit = true;
+      const { finished } = batchExport.task;
+      void batchExport.cancel().catch((error) => console.error(error)).then(() => finished).then(() => app.quit());
+    }
+    return;
+  }
   if (serverHandle && serverHandle.server) {
     try {
       serverHandle.server.close();
