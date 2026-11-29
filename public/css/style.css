@@ -1083,7 +1083,8 @@ body.web-fullscreen .stage-card {
 }
 
 .row-delete-btn,
-.row-clear-cache-btn {
+.row-clear-cache-btn,
+.folder-action-btn {
   opacity: 0;
   border: none;
   background: transparent;
@@ -1100,19 +1101,26 @@ body.web-fullscreen .stage-card {
 
 .model-row-card:hover .row-delete-btn,
 .model-row-card:hover .row-clear-cache-btn,
-.folder-model-row:hover .row-clear-cache-btn {
+.folder-model-row:hover .row-delete-btn,
+.folder-model-row:hover .row-clear-cache-btn,
+.folder-row:hover .folder-action-btn {
   opacity: 1;
 }
 
+.model-row-card.active .row-delete-btn,
+.folder-model-row.active .row-delete-btn,
 .model-row-card.active .row-clear-cache-btn,
 .folder-model-row.active .row-clear-cache-btn {
   opacity: 0.72;
 }
 
+.model-row-card.active .row-delete-btn:hover,
+.folder-model-row.active .row-delete-btn:hover,
 .model-row-card.active .row-clear-cache-btn:hover,
 .folder-model-row.active .row-clear-cache-btn:hover,
 .row-delete-btn:hover,
 .row-clear-cache-btn:hover,
+.folder-action-btn:hover,
 .active-cache-clear-btn:hover {
   opacity: 1;
   color: var(--danger);
@@ -2595,6 +2603,35 @@ body.web-fullscreen .stage-card {
   to { opacity: 1; transform: translateY(0); }
 }
 
+.motion-prefetch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px;
+  margin-bottom: 6px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.motion-prefetch-track {
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.2);
+  overflow: hidden;
+}
+
+.motion-prefetch-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
 /* Confirm Dialog Modal */
 #confirm-modal {
   z-index: 160;
@@ -2614,6 +2651,30 @@ body.web-fullscreen .stage-card {
   line-height: 1.6;
   color: var(--text-secondary);
   word-break: break-word;
+  white-space: pre-line;
+}
+
+.confirm-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.22);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.confirm-check-row input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--danger);
+  cursor: pointer;
 }
 
 .confirm-modal-footer {

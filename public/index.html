@@ -455,6 +455,9 @@
         <button class="collapse-btn active-cache-clear-btn" id="btn-clear-active-cache" type="button" title="清除当前模型的本地缓存" hidden>
           <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h11M8 6V4.5A1 1 0 019 3.5h2a1 1 0 011 1V6M6 6l.7 9.2a1.3 1.3 0 001.3 1.3h4a1.3 1.3 0 001.3-1.3L14 6"/></svg>
         </button>
+        <button class="collapse-btn active-cache-clear-btn" id="btn-remove-active-local" type="button" title="移除当前本地资源" hidden>
+          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h11M8 6V4.5A1 1 0 019 3.5h2a1 1 0 011 1V6M6 6l.7 9.2a1.3 1.3 0 001.3 1.3h4a1.3 1.3 0 001.3-1.3L14 6"/></svg>
+        </button>
         <button class="collapse-btn" id="btn-toggle-inspector" type="button" title="展开/收起右侧检视面板">
           <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6l4 4-4 4"/></svg>
         </button>
@@ -605,8 +608,9 @@
                 <button class="btn btn-primary" id="btn-mount-dir" type="button" data-i18n="addDir">添加</button>
               </div>
               <div class="mounted-dirs-list" id="mounted-dirs-list"></div>
-              <div class="mt-12">
+              <div class="mt-12" style="display:flex;gap:8px;flex-wrap:wrap;">
                 <button class="btn btn-outline" id="btn-rescan-settings" type="button" data-i18n="rescanAll">重新扫描全部目录</button>
+                <button class="btn btn-outline" id="btn-restore-hidden-models" type="button" hidden>恢复已隐藏的本地模型 (0)</button>
               </div>
             </div>
           </div>
@@ -680,6 +684,10 @@
       </div>
       <div class="confirm-modal-body">
         <p class="confirm-modal-msg" id="confirm-modal-msg"></p>
+        <label class="confirm-check-row" id="confirm-modal-check-wrap" hidden>
+          <input type="checkbox" id="confirm-modal-check" />
+          <span id="confirm-modal-check-label"></span>
+        </label>
       </div>
       <div class="confirm-modal-footer">
         <button class="btn btn-outline" id="btn-confirm-cancel" type="button">取消</button>

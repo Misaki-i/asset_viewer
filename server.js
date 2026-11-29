@@ -56,12 +56,13 @@ function createApp(options = {}) {
           customDirs: Array.isArray(parsed.customDirs) ? parsed.customDirs : [],
           githubRepos: Array.isArray(parsed.githubRepos) ? parsed.githubRepos : [],
           githubModels: parsed.githubModels && typeof parsed.githubModels === 'object' ? parsed.githubModels : {},
+          hiddenModels: Array.isArray(parsed.hiddenModels) ? parsed.hiddenModels : [],
         };
       }
     } catch {
       // ignore
     }
-    return { favorites: [], customDirs: [], githubRepos: [], githubModels: {} };
+    return { favorites: [], customDirs: [], githubRepos: [], githubModels: {}, hiddenModels: [] };
   }
 
   function saveState(state) {
@@ -122,14 +123,17 @@ function createApp(options = {}) {
   }
 
   function listPublicModels() {
-    return modelCache.map((m) => {
-      const base = m.filesManifest ? (({ filesManifest, ...rest }) => rest)(m) : { ...m };
-      if (base.source === 'github') {
-        base.cached = isGitHubModelCached(m, GH_CACHE_DIR);
-      }
-      base.thumbUrl = findThumbUrl(base.id);
-      return base;
-    });
+    const hiddenSet = new Set(Array.isArray(appState.hiddenModels) ? appState.hiddenModels : []);
+    return modelCache
+      .filter((m) => !hiddenSet.has(m.id))
+      .map((m) => {
+        const base = m.filesManifest ? (({ filesManifest, ...rest }) => rest)(m) : { ...m };
+        if (base.source === 'github') {
+          base.cached = isGitHubModelCached(m, GH_CACHE_DIR);
+        }
+        base.thumbUrl = findThumbUrl(base.id);
+        return base;
+      });
   }
 
   function buildRoots() {
@@ -298,7 +302,8 @@ function createApp(options = {}) {
   });
 
   // Authenticated GitHub Raw Proxy with Local Disk Cache
-  app.get('/gh-raw/:repoId/*', async (req, res) => {
+  // Supports both /gh-raw/:repoId/* and cache-busted /gh-raw-v/:rev/:repoId/*
+  const handleGhRaw = async (req, res) => {
     const repoConfig = appState.githubRepos.find((r) => r.id === req.params.repoId);
     if (!repoConfig) return res.status(404).json({ error: 'GitHub 仓库配置不存在' });
 
@@ -308,7 +313,8 @@ function createApp(options = {}) {
       const { filePath, fromCache } = await fetchGitHubFileCached(repoConfig, relPath, GH_CACHE_DIR, bypassCache);
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('X-AssetViewer-Cache', fromCache ? 'HIT' : 'MISS');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
+      // Always revalidate with local server (local disk cache + ETag makes 304 instant and prevents stale browser cache)
+      res.setHeader('Cache-Control', 'no-cache');
       if (filePath.endsWith('.moc3') || filePath.endsWith('.moc') || filePath.endsWith('.skel')) {
         res.type('application/octet-stream');
       } else if (filePath.endsWith('.atlas') || filePath.endsWith('.atlas.txt')) {
@@ -319,7 +325,9 @@ function createApp(options = {}) {
       console.warn(`[gh-raw] ${relPath} failed: ${err.message}`);
       return res.status(502).json({ error: err.message || 'GitHub 文件代理失败' });
     }
-  });
+  };
+  app.get('/gh-raw/:repoId/*', handleGhRaw);
+  app.get('/gh-raw-v/:rev/:repoId/*', handleGhRaw);
 
   // Parallel prefetch ONLY essential first-frame files of a GitHub model into local disk cache
   // (Skips bulky on-demand motions/*.motion3.json and audio so textures + moc3/skel load immediately!)
@@ -461,6 +469,77 @@ function createApp(options = {}) {
     return res.end();
   });
 
+  // Silent background prefetch for Live2D motions & expressions after first frame renders
+  // Prioritizes touch/tap/idle/home/main motions first, uses gzip + 6-way concurrency, and cancels on client disconnect
+  app.post('/api/models/:id/prefetch-motions', async (req, res) => {
+    const model = modelCache.find((m) => m.id === req.params.id);
+    if (!model || model.source !== 'github' || model.engine !== 'live2d') {
+      return res.json({ ok: true, skipped: true });
+    }
+    const repoConfig = appState.githubRepos.find((r) => r.id === model.githubRepoId);
+    if (!repoConfig) return res.status(404).json({ error: 'GitHub 仓库配置不存在' });
+
+    const dirPrefix = model.relDir && model.relDir !== repoConfig.repo ? `${model.relDir}/` : '';
+    const motionPriority = (name) => {
+      const l = name.toLowerCase();
+      if (/^(touch_head|touch_body|touch_special|tap|flick)/i.test(l)) return 0;
+      if (/^(touch_drag|idle\.|login|home|main_|wedding)/i.test(l)) return 1;
+      if (/^(touch_idle|complete|mission|effect|mail)/i.test(l)) return 2;
+      return 3;
+    };
+
+    const items = (Array.isArray(model.filesManifest) ? model.filesManifest : [])
+      .filter((f) => /\.(motion3\.json|mtn|exp3\.json)$/i.test(f.name))
+      .sort((a, b) => motionPriority(a.name) - motionPriority(b.name) || a.name.localeCompare(b.name, undefined, { numeric: true }))
+      .map((f) => ({ rel: `${dirPrefix}${f.relPath}`, name: f.name, size: f.size || 0 }));
+
+    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+
+    let aborted = false;
+    req.on('close', () => {
+      aborted = true;
+    });
+
+    const total = items.length;
+    let done = 0;
+    let cacheHits = 0;
+    const writeEvent = (obj) => {
+      if (!aborted && !res.writableEnded) {
+        res.write(`${JSON.stringify(obj)}\n`);
+      }
+    };
+    writeEvent({ type: 'start', done: 0, total });
+    if (total === 0) {
+      writeEvent({ type: 'done', done: 0, total: 0, cacheHits: 0 });
+      return res.end();
+    }
+
+    const queue = [...items];
+    const concurrency = Math.min(6, Math.max(1, queue.length));
+    const workers = Array.from({ length: concurrency }, async () => {
+      while (!aborted && queue.length > 0) {
+        const item = queue.shift();
+        try {
+          const { fromCache } = await fetchGitHubFileCached(repoConfig, item.rel, GH_CACHE_DIR, false, {
+            expectedSize: item.size,
+          });
+          if (fromCache) cacheHits += 1;
+        } catch {
+          // non-fatal background prefetch error
+        } finally {
+          done += 1;
+          writeEvent({ type: 'progress', done, total, cacheHits, file: item.name });
+        }
+      }
+    });
+
+    await Promise.all(workers);
+    writeEvent({ type: 'done', done, total, cacheHits, aborted });
+    if (!res.writableEnded) res.end();
+    return undefined;
+  });
+
   // API: List all scanned models + state
   app.get('/api/models', (req, res) => {
     const models = listPublicModels();
@@ -470,6 +549,7 @@ function createApp(options = {}) {
       customDirs: appState.customDirs,
       githubRepos: appState.githubRepos.map(sanitizeGitHubRepoForClient),
       githubCache: getCacheStats(GH_CACHE_DIR),
+      hiddenCount: Array.isArray(appState.hiddenModels) ? appState.hiddenModels.length : 0,
       stats: {
         total: models.length,
         live2d: models.filter((m) => m.engine === 'live2d').length,
@@ -643,24 +723,262 @@ function createApp(options = {}) {
     });
   });
 
-  // API: Delete uploaded model
+  function deleteLocalModelDiskFiles(model, excludedIds = new Set([model.id])) {
+    const root = rootMap.get(model.rootKey);
+    if (!root) return { removedFiles: 0, freedBytes: 0, error: '无法定位模型所属本地根目录' };
+
+    const absRoot = path.resolve(root.dir);
+    let removedFiles = 0;
+    let freedBytes = 0;
+
+    const removeFileSafe = (absPath) => {
+      const resolved = path.resolve(absPath);
+      if (!resolved.startsWith(absRoot + path.sep) || !fs.existsSync(resolved)) return;
+      try {
+        const st = fs.statSync(resolved);
+        if (!st.isFile()) return;
+        fs.unlinkSync(resolved);
+        removedFiles += 1;
+        freedBytes += st.size;
+      } catch {
+        // ignore
+      }
+    };
+
+    const removeDirSafe = (dirPath) => {
+      const resolved = path.resolve(dirPath);
+      if (!resolved.startsWith(absRoot + path.sep) || !fs.existsSync(resolved)) return;
+      const walkCount = (d) => {
+        let entries = [];
+        try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+        for (const ent of entries) {
+          const full = path.join(d, ent.name);
+          if (ent.isDirectory()) walkCount(full);
+          else if (ent.isFile()) {
+            removedFiles += 1;
+            try { freedBytes += fs.statSync(full).size; } catch { /* ignore */ }
+          }
+        }
+      };
+      walkCount(resolved);
+      fs.rmSync(resolved, { recursive: true, force: true });
+    };
+
+    const pruneEmptyParents = (startDir) => {
+      let cur = path.resolve(startDir);
+      while (cur.startsWith(absRoot + path.sep) && cur !== absRoot) {
+        try {
+          if (fs.existsSync(cur) && fs.readdirSync(cur).length === 0) {
+            fs.rmdirSync(cur);
+            cur = path.dirname(cur);
+          } else {
+            break;
+          }
+        } catch {
+          break;
+        }
+      }
+    };
+
+    const sameRootRemaining = localModelCache.filter((m) => m.rootKey === model.rootKey && !excludedIds.has(m.id));
+    const siblingsInSameDir = sameRootRemaining.filter((m) => (m.relDir || '') === (model.relDir || ''));
+
+    if (siblingsInSameDir.length === 0 && model.relDir) {
+      let targetDir = path.resolve(absRoot, model.relDir);
+      if (model.rootKey === 'uploads') {
+        const topSeg = model.relDir.split('/')[0];
+        if (topSeg) {
+          const otherInBatch = sameRootRemaining.some((m) => m.relDir === topSeg || m.relDir.startsWith(`${topSeg}/`));
+          if (!otherInBatch) {
+            targetDir = path.resolve(absRoot, topSeg);
+          }
+        }
+      }
+      removeDirSafe(targetDir);
+      pruneEmptyParents(path.dirname(targetDir));
+    } else {
+      const dirAbs = model.relDir ? path.resolve(absRoot, model.relDir) : absRoot;
+      const siblingProtected = new Set();
+      for (const sib of siblingsInSameDir) {
+        if (sib.relPath) siblingProtected.add(path.resolve(absRoot, sib.relPath));
+        if (sib.meta && sib.meta.atlas) {
+          siblingProtected.add(path.resolve(dirAbs, sib.meta.atlas));
+        }
+      }
+
+      const entryAbs = model.relPath ? path.resolve(absRoot, model.relPath) : null;
+      if (entryAbs) removeFileSafe(entryAbs);
+      if (model.meta && model.meta.atlas) {
+        const atlasAbs = path.resolve(dirAbs, model.meta.atlas);
+        if (!siblingProtected.has(atlasAbs)) removeFileSafe(atlasAbs);
+      }
+
+      const entryStem = model.relPath
+        ? path.basename(model.relPath).replace(/\.(model3?\.json|skel(\.bytes)?|json)$/i, '').toLowerCase()
+        : '';
+      if (entryStem && fs.existsSync(dirAbs)) {
+        try {
+          for (const ent of fs.readdirSync(dirAbs, { withFileTypes: true })) {
+            if (!ent.isFile()) continue;
+            const full = path.resolve(dirAbs, ent.name);
+            if (siblingProtected.has(full)) continue;
+            const lower = ent.name.toLowerCase();
+            if (lower.startsWith(`${entryStem}.`) || lower.startsWith(`${entryStem}_`) || lower.startsWith(`${entryStem}-`)) {
+              removeFileSafe(full);
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (dirAbs !== absRoot) pruneEmptyParents(dirAbs);
+    }
+
+    // Remove associated thumbnail if present
+    const sid = safeThumbId(model.id);
+    for (const ext of ['webp', 'png', 'jpg']) {
+      const tp = path.join(THUMBS_DIR, `${sid}.${ext}`);
+      try { if (fs.existsSync(tp)) fs.unlinkSync(tp); } catch { /* ignore */ }
+    }
+
+    return { removedFiles, freedBytes };
+  }
+
+  // API: Batch remove local models (e.g. removing an entire folder in the library tree)
+  app.post('/api/models/remove-batch', (req, res) => {
+    const rawIds = Array.isArray(req.body && req.body.modelIds) ? req.body.modelIds : [];
+    const deleteFiles = req.body && typeof req.body.deleteFiles === 'boolean' ? req.body.deleteFiles : true;
+    const idSet = new Set(rawIds.map(String));
+    const targets = localModelCache.filter((m) => idSet.has(m.id));
+    if (targets.length === 0) {
+      return res.status(404).json({ error: '未找到匹配的本地模型' });
+    }
+
+    if (!deleteFiles) {
+      if (!Array.isArray(appState.hiddenModels)) appState.hiddenModels = [];
+      for (const m of targets) {
+        if (!appState.hiddenModels.includes(m.id)) {
+          appState.hiddenModels.push(m.id);
+        }
+      }
+      appState.favorites = appState.favorites.filter((fid) => !idSet.has(fid));
+      saveState(appState);
+      return res.json({
+        ok: true,
+        mode: 'hide',
+        count: targets.length,
+        removedFiles: 0,
+        freedBytes: 0,
+        hiddenCount: appState.hiddenModels.length,
+        models: listPublicModels(),
+      });
+    }
+
+    let removedFiles = 0;
+    let freedBytes = 0;
+    const targetIdSet = new Set(targets.map((m) => m.id));
+    for (const m of targets) {
+      const r = deleteLocalModelDiskFiles(m, targetIdSet);
+      removedFiles += r.removedFiles;
+      freedBytes += r.freedBytes;
+    }
+
+    appState.favorites = appState.favorites.filter((fid) => !targetIdSet.has(fid));
+    if (Array.isArray(appState.hiddenModels)) {
+      appState.hiddenModels = appState.hiddenModels.filter((hid) => !targetIdSet.has(hid));
+    }
+    saveState(appState);
+    rescanAllModels();
+    return res.json({
+      ok: true,
+      mode: 'delete',
+      count: targets.length,
+      removedFiles,
+      freedBytes,
+      hiddenCount: (appState.hiddenModels || []).length,
+      models: listPublicModels(),
+    });
+  });
+
+  // API: Batch clear GitHub local disk cache for a folder of models
+  app.post('/api/models/clear-cache-batch', (req, res) => {
+    const rawIds = Array.isArray(req.body && req.body.modelIds) ? req.body.modelIds : [];
+    const idSet = new Set(rawIds.map(String));
+    const targets = modelCache.filter((m) => m.source === 'github' && idSet.has(m.id));
+    let removedFiles = 0;
+    let freedBytes = 0;
+    for (const m of targets) {
+      const repoModels = appState.githubModels[m.githubRepoId] || [];
+      const r = clearModelCache(m, repoModels, GH_CACHE_DIR);
+      removedFiles += r.removedFiles;
+      freedBytes += r.freedBytes;
+    }
+    return res.json({
+      ok: true,
+      count: targets.length,
+      removedFiles,
+      freedBytes,
+      cache: getCacheStats(GH_CACHE_DIR),
+    });
+  });
+
+  // API: Remove local model (either delete local disk files safely, or hide from library only)
   app.delete('/api/models/:id', (req, res) => {
     const model = modelCache.find((m) => m.id === req.params.id);
     if (!model) return res.status(404).json({ error: 'Model not found' });
-    if (!model.deletable || model.rootKey !== 'uploads') {
-      return res.status(403).json({ error: '只能删除通过上传导入的模型' });
+    if (model.source === 'github') {
+      return res.status(400).json({ error: 'GitHub 模型请使用清除缓存或移除仓库功能' });
     }
-    const topFolder = model.relDir.split('/')[0];
-    if (!topFolder) return res.status(400).json({ error: '无法定位模型目录' });
-    const targetDir = path.resolve(UPLOADS_DIR, topFolder);
-    if (!targetDir.startsWith(path.resolve(UPLOADS_DIR) + path.sep)) {
-      return res.status(403).json({ error: '非法路径' });
+
+    const deleteFilesParam = req.query.deleteFiles !== undefined
+      ? req.query.deleteFiles !== '0' && req.query.deleteFiles !== 'false'
+      : (req.body && typeof req.body.deleteFiles === 'boolean' ? req.body.deleteFiles : true);
+
+    if (!deleteFilesParam) {
+      if (!Array.isArray(appState.hiddenModels)) appState.hiddenModels = [];
+      if (!appState.hiddenModels.includes(model.id)) {
+        appState.hiddenModels.push(model.id);
+      }
+      appState.favorites = appState.favorites.filter((fid) => fid !== model.id);
+      saveState(appState);
+      return res.json({
+        ok: true,
+        mode: 'hide',
+        removedFiles: 0,
+        freedBytes: 0,
+        hiddenCount: appState.hiddenModels.length,
+        models: listPublicModels(),
+      });
     }
-    fs.rmSync(targetDir, { recursive: true, force: true });
+
+    const r = deleteLocalModelDiskFiles(model, new Set([model.id]));
+    if (r.error) return res.status(404).json({ error: r.error });
+
     appState.favorites = appState.favorites.filter((fid) => fid !== model.id);
+    if (Array.isArray(appState.hiddenModels)) {
+      appState.hiddenModels = appState.hiddenModels.filter((hid) => hid !== model.id);
+    }
     saveState(appState);
     rescanAllModels();
-    res.json({ ok: true, models: listPublicModels() });
+    return res.json({
+      ok: true,
+      mode: 'delete',
+      removedFiles: r.removedFiles,
+      freedBytes: r.freedBytes,
+      hiddenCount: (appState.hiddenModels || []).length,
+      models: listPublicModels(),
+    });
+  });
+
+  // API: Restore all hidden local models back to library list
+  app.post('/api/models/restore-hidden', (req, res) => {
+    appState.hiddenModels = [];
+    saveState(appState);
+    res.json({
+      ok: true,
+      hiddenCount: 0,
+      models: listPublicModels(),
+    });
   });
 
   // API: Upload files / folder / ZIP into local library

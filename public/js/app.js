@@ -43,6 +43,8 @@
     customDirs: [],
     githubRepos: [],
     githubCache: { fileCount: 0, totalBytes: 0 },
+    hiddenLocalCount: 0,
+    ghAssetRev: Date.now().toString(36),
     activeModel: null,
     activeEngine: null, // 'live2d' | 'spine'
     inspectorData: null,
@@ -57,6 +59,8 @@
     folderTreeInitialized: false,
     batchThumbRunning: false,
     batchThumbAbort: false,
+    motionPrefetchAbort: null,
+    motionPrefetchState: null,
     loadSeq: 0,
     unityfs: {
       bundles: [],
@@ -336,9 +340,13 @@
       if (data.githubCache) {
         state.githubCache = data.githubCache;
       }
+      if (typeof data.hiddenCount === 'number') {
+        state.hiddenLocalCount = data.hiddenCount;
+      }
       renderModelLists();
       renderMountedDirs();
       renderGitHubRepos();
+      syncRestoreHiddenBtn();
       if (rescan) showToast(`扫描完成，发现 ${state.libraryModels.length} 个模型`, 'success');
     } catch (err) {
       showToast(err.message, 'error');
@@ -445,27 +453,15 @@
       div.appendChild(clearBtn);
     }
 
-    if (model.deletable) {
+    if (model.source !== 'github' && (model.deletable || model.source === 'memory' || model.source === 'local' || model.source === 'upload' || model.source === 'sample')) {
       const del = document.createElement('button');
       del.className = 'row-delete-btn';
       del.type = 'button';
-      del.title = '删除已导入模型';
-      del.innerHTML = '✕';
-      del.addEventListener('click', async (ev) => {
+      del.title = model.source === 'memory' ? '从列表移除临时模型' : '移除本地资源文件';
+      del.innerHTML = '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h11M8 6V4.5A1 1 0 019 3.5h2a1 1 0 011 1V6M6 6l.7 9.2a1.3 1.3 0 001.3 1.3h4a1.3 1.3 0 001.3-1.3L14 6"/></svg>';
+      del.addEventListener('click', (ev) => {
         ev.stopPropagation();
-        if (!confirm(`确定删除已上传的模型 "${model.name}" 吗？`)) return;
-        const res = await fetch(`/api/models/${encodeURIComponent(model.id)}`, { method: 'DELETE' });
-        const data = await res.json();
-        if (res.ok) {
-          state.libraryModels = data.models || [];
-          if (state.activeModel && state.activeModel.id === model.id) {
-            unloadCurrentModel();
-          }
-          renderModelLists();
-          showToast('模型已删除', 'success');
-        } else {
-          showToast(data.error || '删除失败', 'error');
-        }
+        removeLocalModel(model);
       });
       div.appendChild(del);
     }
@@ -514,6 +510,7 @@
           children: only.children,
           models: only.models,
           totalCount: only.totalCount,
+          isTopBucket: false,
         };
       }
 
@@ -525,6 +522,7 @@
         children: childList,
         models: sortedModels,
         totalCount,
+        isTopBucket: Boolean(isTopBucket),
       };
     }
 
@@ -541,11 +539,36 @@
     return out;
   }
 
+  function collectModelsInTreeNode(node, out = []) {
+    if (node.models && node.models.length > 0) out.push(...node.models);
+    if (node.children && node.children.length > 0) {
+      for (const ch of node.children) collectModelsInTreeNode(ch, out);
+    }
+    return out;
+  }
+
   function renderFolderTreeNodes(nodes, container, forceExpand = false) {
+    const trashSvg = '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h11M8 6V4.5A1 1 0 019 3.5h2a1 1 0 011 1V6M6 6l.7 9.2a1.3 1.3 0 001.3 1.3h4a1.3 1.3 0 001.3-1.3L14 6"/></svg>';
+
     for (const node of nodes) {
       const group = document.createElement('div');
       group.className = 'folder-group';
       const isOpen = forceExpand || state.expandedFolders.has(node.key);
+
+      const nodeModels = collectModelsInTreeNode(node);
+      const localModels = nodeModels.filter((m) => m.source !== 'github');
+      const cachedGhModels = nodeModels.filter((m) => m.source === 'github' && m.cached);
+      const ghRepoIds = new Set(nodeModels.filter((m) => m.source === 'github' && m.githubRepoId).map((m) => m.githubRepoId));
+      const isSingleGhTopBucket = Boolean(node.isTopBucket && localModels.length === 0 && ghRepoIds.size === 1);
+
+      let actionTitle = '';
+      if (localModels.length > 0) {
+        actionTitle = `移除文件夹「${node.name}」下的本地资源 (${localModels.length})`;
+      } else if (isSingleGhTopBucket && state.libraryFilter !== 'cached') {
+        actionTitle = `移除 GitHub 仓库「${node.name}」或清空其缓存`;
+      } else if (cachedGhModels.length > 0) {
+        actionTitle = `清除文件夹「${node.name}」下全部缓存 (${cachedGhModels.length})`;
+      }
 
       const row = document.createElement('div');
       row.className = 'folder-row';
@@ -553,8 +576,16 @@
         <span class="folder-chevron">${isOpen ? '▾' : '▸'}</span>
         <svg class="folder-icon" viewBox="0 0 20 20" width="14" height="14" fill="currentColor"><path d="M2.5 5.5A1.5 1.5 0 014 4h3.6l1.5 1.8H16A1.5 1.5 0 0117.5 7.3v7.2A1.5 1.5 0 0116 16H4a1.5 1.5 0 01-1.5-1.5v-9z"/></svg>
         <span class="folder-name" title="${escapeHtml(node.name)}">${escapeHtml(node.name)}</span>
+        ${actionTitle ? `<button class="folder-action-btn" type="button" title="${escapeHtml(actionTitle)}">${trashSvg}</button>` : ''}
         <span class="folder-count">${node.totalCount}</span>
       `;
+      const folderActionBtn = row.querySelector('.folder-action-btn');
+      if (folderActionBtn) {
+        folderActionBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          handleFolderRemoveAction(node);
+        });
+      }
       group.appendChild(row);
 
       const childrenBox = document.createElement('div');
@@ -575,11 +606,13 @@
           const thumbMarkup = m.thumbUrl
             ? `<span class="folder-model-thumb"><img src="${escapeHtml(m.thumbUrl)}" alt="" loading="lazy" /></span>`
             : `<span class="badge ${m.engine === 'spine' ? 'badge-spine' : 'badge-l2d'}">${m.engine === 'spine' ? 'SP' : 'L2D'}</span>`;
+          const isLocalRemovable = m.source !== 'github' && (m.deletable || m.source === 'memory' || m.source === 'local' || m.source === 'upload' || m.source === 'sample');
           item.innerHTML = `
             ${thumbMarkup}
             <span class="folder-model-name" title="${escapeHtml(m.name)}">${escapeHtml(labelText)}</span>
             ${m.cached ? `<span class="badge badge-cached">${escapeHtml(t('filterCached'))}</span>` : ''}
             ${m.source === 'github' && m.cached ? `<button class="row-clear-cache-btn" type="button" title="清除此模型缓存"><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h11M8 6V4.5A1 1 0 019 3.5h2a1 1 0 011 1V6M6 6l.7 9.2a1.3 1.3 0 001.3 1.3h4a1.3 1.3 0 001.3-1.3L14 6"/></svg></button>` : ''}
+            ${isLocalRemovable ? `<button class="row-delete-btn" type="button" title="${m.source === 'memory' ? '从列表移除临时模型' : '移除本地资源文件'}"><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h11M8 6V4.5A1 1 0 019 3.5h2a1 1 0 011 1V6M6 6l.7 9.2a1.3 1.3 0 001.3 1.3h4a1.3 1.3 0 001.3-1.3L14 6"/></svg></button>` : ''}
             ${state.favorites.has(m.id) ? '<span style="color:#f59e0b;font-size:11px;">★</span>' : ''}
           `;
           const clearBtn = item.querySelector('.row-clear-cache-btn');
@@ -587,6 +620,13 @@
             clearBtn.addEventListener('click', (ev) => {
               ev.stopPropagation();
               clearSingleModelCache(m);
+            });
+          }
+          const delBtn = item.querySelector('.row-delete-btn');
+          if (delBtn) {
+            delBtn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              removeLocalModel(m);
             });
           }
           item.addEventListener('click', () => loadModel(m));
@@ -692,20 +732,42 @@
   }
 
   let activeConfirmResolver = null;
+  let activeConfirmHasCheckbox = false;
 
-  function openConfirmDialog({ title = '确认操作', message = '', confirmText = '确认', cancelText = '取消' } = {}) {
+  function openConfirmDialog({
+    title = '确认操作',
+    message = '',
+    confirmText = '确认',
+    cancelText = '取消',
+    checkboxLabel = '',
+    checkboxChecked = false,
+  } = {}) {
     const modal = $('confirm-modal');
-    if (!modal) return Promise.resolve(window.confirm(message || title));
+    if (!modal) {
+      const ok = window.confirm(message || title);
+      return Promise.resolve(checkboxLabel ? { confirmed: ok, checked: checkboxChecked } : ok);
+    }
 
     if (activeConfirmResolver) {
-      activeConfirmResolver(false);
+      activeConfirmResolver(activeConfirmHasCheckbox ? { confirmed: false, checked: false } : false);
       activeConfirmResolver = null;
     }
 
+    activeConfirmHasCheckbox = Boolean(checkboxLabel);
     $('confirm-modal-title').textContent = title;
     $('confirm-modal-msg').textContent = message;
     $('btn-confirm-ok').textContent = confirmText;
     $('btn-confirm-cancel').textContent = cancelText;
+
+    const checkWrap = $('confirm-modal-check-wrap');
+    const checkInput = $('confirm-modal-check');
+    const checkLabelEl = $('confirm-modal-check-label');
+    if (checkWrap && checkInput && checkLabelEl) {
+      checkWrap.hidden = !activeConfirmHasCheckbox;
+      checkInput.checked = Boolean(checkboxChecked);
+      checkLabelEl.textContent = checkboxLabel || '';
+    }
+
     modal.hidden = false;
 
     return new Promise((resolve) => {
@@ -715,19 +777,277 @@
 
   function closeConfirmDialog(confirmed) {
     const modal = $('confirm-modal');
+    const checked = Boolean($('confirm-modal-check') && $('confirm-modal-check').checked);
+    const hasCb = activeConfirmHasCheckbox;
     if (modal) modal.hidden = true;
+    activeConfirmHasCheckbox = false;
     if (activeConfirmResolver) {
       const fn = activeConfirmResolver;
       activeConfirmResolver = null;
-      fn(Boolean(confirmed));
+      fn(hasCb ? { confirmed: Boolean(confirmed), checked } : Boolean(confirmed));
     }
   }
 
-  function syncActiveCardCacheBtn() {
-    const btn = $('btn-clear-active-cache');
+  function syncRestoreHiddenBtn() {
+    const btn = $('btn-restore-hidden-models');
     if (!btn) return;
+    const n = state.hiddenLocalCount || 0;
+    btn.hidden = n <= 0;
+    btn.textContent = `恢复已隐藏的本地模型 (${n})`;
+  }
+
+  function syncActiveCardCacheBtn() {
     const m = state.activeModel;
-    btn.hidden = !(m && m.source === 'github' && m.cached);
+    const ghBtn = $('btn-clear-active-cache');
+    if (ghBtn) {
+      ghBtn.hidden = !(m && m.source === 'github' && m.cached);
+    }
+    const localBtn = $('btn-remove-active-local');
+    if (localBtn) {
+      const canRemoveLocal = Boolean(
+        m && m.source !== 'github' && (m.deletable || m.source === 'memory' || m.source === 'local' || m.source === 'upload' || m.source === 'sample')
+      );
+      localBtn.hidden = !canRemoveLocal;
+      if (canRemoveLocal) {
+        localBtn.title = m.source === 'memory' ? '从列表移除当前临时模型' : '移除当前本地资源文件';
+      }
+    }
+  }
+
+  async function removeLocalModel(model) {
+    if (!model || model.source === 'github') return;
+
+    if (model.source === 'memory') {
+      const ok = await openConfirmDialog({
+        title: '移除临时模型',
+        message: `确定从当前会话列表中移除「${model.name}」吗？（不会删除磁盘上的原始文件）`,
+        confirmText: '确认移除',
+      });
+      if (!ok) return;
+      state.sessionModels = state.sessionModels.filter((m) => m.id !== model.id);
+      if (state.activeModel && state.activeModel.id === model.id) {
+        unloadCurrentModel();
+      }
+      renderModelLists();
+      showToast(`已移除临时模型「${model.name}」`, 'success');
+      return;
+    }
+
+    const loc = [model.rootLabel, model.relDir].filter(Boolean).join(' / ');
+    const defaultDeleteDisk = model.source !== 'sample';
+    const ans = await openConfirmDialog({
+      title: '移除本地资源文件',
+      message: `确定要移除本地模型「${model.name}」吗？${loc ? `\n位置：${loc}` : ''}`,
+      confirmText: '确认移除',
+      checkboxLabel: '同时从磁盘永久删除该模型的本地文件（不可恢复）',
+      checkboxChecked: defaultDeleteDisk,
+    });
+    if (!ans || !ans.confirmed) return;
+
+    try {
+      const res = await fetch(`/api/models/${encodeURIComponent(model.id)}?deleteFiles=${ans.checked ? '1' : '0'}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || '移除失败', 'error');
+        return;
+      }
+      state.libraryModels = data.models || [];
+      if (typeof data.hiddenCount === 'number') {
+        state.hiddenLocalCount = data.hiddenCount;
+      }
+      if (state.activeModel && state.activeModel.id === model.id) {
+        unloadCurrentModel();
+      }
+      syncRestoreHiddenBtn();
+      renderModelLists();
+      if (data.mode === 'hide') {
+        showToast(`已从列表移除「${model.name}」（保留本地磁盘文件）`, 'success');
+      } else {
+        const sizeHint = data.removedFiles > 0 ? `（${data.removedFiles} 个文件，释放 ${formatBytes(data.freedBytes)}）` : '';
+        showToast(`已永久删除本地资源「${model.name}」${sizeHint}`, 'success');
+      }
+    } catch (err) {
+      showToast(`移除失败: ${err.message || err}`, 'error');
+    }
+  }
+
+  async function handleFolderRemoveAction(node) {
+    const nodeModels = collectModelsInTreeNode(node);
+    if (nodeModels.length === 0) return;
+
+    const localModels = nodeModels.filter((m) => m.source !== 'github');
+    const cachedGhModels = nodeModels.filter((m) => m.source === 'github' && m.cached);
+    const ghRepoIds = Array.from(new Set(nodeModels.filter((m) => m.source === 'github' && m.githubRepoId).map((m) => m.githubRepoId)));
+    const isSingleGhTopBucket = Boolean(node.isTopBucket && localModels.length === 0 && ghRepoIds.length === 1);
+
+    // 1. Folder containing local models (uploads / local dirs / mounted dirs / samples / session)
+    if (localModels.length > 0) {
+      const memModels = localModels.filter((m) => m.source === 'memory');
+      const diskModels = localModels.filter((m) => m.source !== 'memory');
+
+      if (diskModels.length === 0) {
+        const ok = await openConfirmDialog({
+          title: '移除文件夹',
+          message: `确定从当前会话中移除文件夹「${node.name}」下的 ${memModels.length} 个临时模型吗？（不会影响磁盘文件）`,
+          confirmText: '确认移除',
+        });
+        if (!ok) return;
+        const memIds = new Set(memModels.map((m) => m.id));
+        state.sessionModels = state.sessionModels.filter((m) => !memIds.has(m.id));
+        if (state.activeModel && memIds.has(state.activeModel.id)) unloadCurrentModel();
+        renderModelLists();
+        showToast(`已移除文件夹「${node.name}」（${memModels.length} 个模型）`, 'success');
+        return;
+      }
+
+      const allSamples = diskModels.every((m) => m.source === 'sample');
+      const ans = await openConfirmDialog({
+        title: '移除本地文件夹',
+        message: `确定要移除文件夹「${node.name}」下的全部 ${localModels.length} 个本地模型吗？`,
+        confirmText: '确认移除',
+        checkboxLabel: '同时从磁盘永久删除文件夹内这些模型的本地文件（不可恢复）',
+        checkboxChecked: !allSamples,
+      });
+      if (!ans || !ans.confirmed) return;
+
+      try {
+        const res = await fetch('/api/models/remove-batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            modelIds: diskModels.map((m) => m.id),
+            deleteFiles: Boolean(ans.checked),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast(data.error || '移除文件夹失败', 'error');
+          return;
+        }
+        const removedSet = new Set(localModels.map((m) => m.id));
+        if (memModels.length > 0) {
+          state.sessionModels = state.sessionModels.filter((m) => !removedSet.has(m.id));
+        }
+        state.libraryModels = data.models || [];
+        if (typeof data.hiddenCount === 'number') {
+          state.hiddenLocalCount = data.hiddenCount;
+        }
+        if (state.activeModel && removedSet.has(state.activeModel.id)) {
+          unloadCurrentModel();
+        }
+        syncRestoreHiddenBtn();
+        renderModelLists();
+        if (data.mode === 'hide') {
+          showToast(`已从列表移除文件夹「${node.name}」（${localModels.length} 个模型，保留磁盘文件）`, 'success');
+        } else {
+          const sizeHint = data.removedFiles > 0 ? `，共 ${data.removedFiles} 个文件，释放 ${formatBytes(data.freedBytes)}` : '';
+          showToast(`已永久删除文件夹「${node.name}」（${localModels.length} 个模型${sizeHint}）`, 'success');
+        }
+      } catch (err) {
+        showToast(`移除文件夹失败: ${err.message || err}`, 'error');
+      }
+      return;
+    }
+
+    // 2. Top-level GitHub repo bucket (when not in 'cached' filter): allow removing repo OR clearing repo cache
+    if (isSingleGhTopBucket && state.libraryFilter !== 'cached') {
+      const repoId = ghRepoIds[0];
+      const ans = await openConfirmDialog({
+        title: '移除 GitHub 仓库或清空缓存',
+        message: `请选择对 GitHub 仓库「${node.name}」（共 ${node.totalCount} 个模型，已缓存 ${cachedGhModels.length} 个）的操作：`,
+        confirmText: '确认执行',
+        checkboxLabel: '同时从配置中移除该 GitHub 仓库（取消勾选则仅清空该仓库本地缓存）',
+        checkboxChecked: true,
+      });
+      if (!ans || !ans.confirmed) return;
+
+      try {
+        if (ans.checked) {
+          const res = await fetch(`/api/github/repos/${encodeURIComponent(repoId)}`, { method: 'DELETE' });
+          const data = await res.json();
+          if (!res.ok) {
+            showToast(data.error || '移除仓库失败', 'error');
+            return;
+          }
+          state.githubRepos = data.repos || [];
+          state.githubCache = data.cache || state.githubCache;
+          state.libraryModels = data.models || [];
+          if (state.activeModel && state.activeModel.githubRepoId === repoId) {
+            unloadCurrentModel();
+          }
+          renderGitHubRepos();
+          renderModelLists();
+          showToast(`已移除 GitHub 仓库「${node.name}」并清空其缓存`, 'success');
+        } else {
+          const res = await fetch('/api/github/cache/clear', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ repoId }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            showToast(data.error || '清空缓存失败', 'error');
+            return;
+          }
+          state.githubCache = data.cache || state.githubCache;
+          state.ghAssetRev = Date.now().toString(36);
+          state.libraryModels.forEach((m) => { if (m.githubRepoId === repoId) m.cached = false; });
+          if (state.activeModel && state.activeModel.githubRepoId === repoId) {
+            state.activeModel.cached = false;
+          }
+          syncActiveCardCacheBtn();
+          renderGitHubRepos();
+          renderModelLists();
+          showToast(`已清空仓库「${node.name}」的全部本地缓存`, 'success');
+        }
+      } catch (err) {
+        showToast(`操作失败: ${err.message || err}`, 'error');
+      }
+      return;
+    }
+
+    // 3. GitHub subfolder with cached models: clear cache for all cached models inside this folder
+    if (cachedGhModels.length > 0) {
+      const ok = await openConfirmDialog({
+        title: '清除文件夹缓存',
+        message: `确定要清除文件夹「${node.name}」下已缓存的 ${cachedGhModels.length} 个 GitHub 模型缓存吗？清除后下次打开需要重新下载。`,
+        confirmText: '确认清除',
+      });
+      if (!ok) return;
+
+      try {
+        const res = await fetch('/api/models/clear-cache-batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ modelIds: cachedGhModels.map((m) => m.id) }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast(data.error || '清除缓存失败', 'error');
+          return;
+        }
+        const clearedIds = new Set(cachedGhModels.map((m) => m.id));
+        state.libraryModels.forEach((m) => { if (clearedIds.has(m.id)) m.cached = false; });
+        if (state.activeModel && clearedIds.has(state.activeModel.id)) {
+          state.activeModel.cached = false;
+        }
+        if (data.cache) {
+          state.githubCache = data.cache;
+          renderGitHubRepos();
+        }
+        state.ghAssetRev = Date.now().toString(36);
+        syncActiveCardCacheBtn();
+        renderModelLists();
+        showToast(
+          `已清除文件夹「${node.name}」下 ${cachedGhModels.length} 个模型的缓存（${data.removedFiles} 个文件，释放 ${formatBytes(data.freedBytes)}）`,
+          'success'
+        );
+      } catch (err) {
+        showToast(`清除缓存失败: ${err.message || err}`, 'error');
+      }
+    }
   }
 
   async function clearSingleModelCache(model) {
@@ -755,6 +1075,7 @@
         state.githubCache = data.cache;
         renderGitHubRepos();
       }
+      state.ghAssetRev = Date.now().toString(36);
       syncActiveCardCacheBtn();
       renderModelLists();
       if (data.removedFiles > 0) {
@@ -767,7 +1088,94 @@
     }
   }
 
+  function stopBackgroundMotionPrefetch() {
+    if (state.motionPrefetchAbort) {
+      try { state.motionPrefetchAbort.abort(); } catch { /* ignore */ }
+      state.motionPrefetchAbort = null;
+    }
+    state.motionPrefetchState = null;
+  }
+
+  function updateMotionPrefetchBanner() {
+    const info = state.motionPrefetchState;
+    document.querySelectorAll('.motion-prefetch-bar').forEach((el) => {
+      if (!info || info.done >= info.total) {
+        el.remove();
+        return;
+      }
+      const pct = info.total > 0 ? Math.min(100, Math.round((info.done / info.total) * 100)) : 0;
+      const label = el.querySelector('.motion-prefetch-label');
+      const fill = el.querySelector('.motion-prefetch-fill');
+      if (label) label.textContent = `后台预热动作 ${info.done}/${info.total}`;
+      if (fill) fill.style.width = `${pct}%`;
+    });
+  }
+
+  async function startBackgroundMotionPrefetch(model, seq) {
+    stopBackgroundMotionPrefetch();
+    if (!model || model.source !== 'github' || model.engine !== 'live2d') return;
+    const ctrl = new AbortController();
+    state.motionPrefetchAbort = ctrl;
+    try {
+      const res = await fetch(`/api/models/${encodeURIComponent(model.id)}/prefetch-motions`, {
+        method: 'POST',
+        signal: ctrl.signal,
+      });
+      if (!res.ok || !res.body) return;
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      let renderedBar = false;
+      while (true) {
+        if (seq !== state.loadSeq) {
+          try { reader.cancel(); } catch { /* ignore */ }
+          return;
+        }
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() || '';
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          try {
+            const ev = JSON.parse(line);
+            if (seq !== state.loadSeq) return;
+            if (ev.type === 'start' && ev.total > 0) {
+              state.motionPrefetchState = { modelId: model.id, done: 0, total: ev.total };
+            } else if (ev.type === 'progress') {
+              state.motionPrefetchState = { modelId: model.id, done: ev.done, total: ev.total };
+              // Only show the mini bar if not already 100% cache hit
+              if (!renderedBar && ev.cacheHits < ev.done && ev.done < ev.total) {
+                renderedBar = true;
+                renderInspectorUI();
+              } else if (renderedBar) {
+                updateMotionPrefetchBanner();
+              }
+            } else if (ev.type === 'done') {
+              state.motionPrefetchState = null;
+              if (renderedBar) updateMotionPrefetchBanner();
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+    } catch {
+      // aborted or non-fatal
+    } finally {
+      if (state.motionPrefetchAbort === ctrl) {
+        state.motionPrefetchAbort = null;
+      }
+      if (seq === state.loadSeq && state.motionPrefetchState) {
+        state.motionPrefetchState = null;
+        updateMotionPrefetchBanner();
+      }
+    }
+  }
+
   function unloadCurrentModel() {
+    stopBackgroundMotionPrefetch();
     if (live2dEngine) live2dEngine.unload();
     if (spineEngine) spineEngine.unload();
     live2dCanvas.hidden = true;
@@ -879,6 +1287,7 @@
 
   async function loadModel(model) {
     const seq = ++state.loadSeq;
+    stopBackgroundMotionPrefetch();
     let lastPrefetchError = '';
     setLoading(true, t('loadingModel'));
     try {
@@ -916,11 +1325,16 @@
         });
       }
 
+      const withGhRev = (u) =>
+        model.source === 'github' && typeof u === 'string' && u.startsWith('/gh-raw/')
+          ? `/gh-raw-v/${state.ghAssetRev}/${u.slice('/gh-raw/'.length)}`
+          : u;
+
       let inspectorData;
       if (model.engine === 'live2d') {
         spineCanvas.hidden = true;
         live2dCanvas.hidden = false;
-        const source = model.localFiles || model.entryUrl;
+        const source = model.localFiles || withGhRev(model.entryUrl);
         inspectorData = await live2dEngine.load(source);
         if (seq !== state.loadSeq) return;
         state.sidebarTab = 'motions';
@@ -928,7 +1342,10 @@
       } else if (model.engine === 'spine') {
         live2dCanvas.hidden = true;
         spineCanvas.hidden = false;
-        inspectorData = await spineEngine.load(model);
+        const loadModelDesc = model.source === 'github'
+          ? { ...model, entryUrl: withGhRev(model.entryUrl), atlasUrl: withGhRev(model.atlasUrl) }
+          : model;
+        inspectorData = await spineEngine.load(loadModelDesc);
         if (seq !== state.loadSeq) return;
         state.sidebarTab = 'animations';
         state.quickTab = 'animations';
@@ -959,6 +1376,11 @@
         loadModelFileTree(model);
       }
       showStageBanner(`已加载 ${model.name} (${model.format})`);
+
+      // Silently warm up Live2D motions in the background so clicking any motion plays immediately
+      if (model.source === 'github' && model.engine === 'live2d') {
+        startBackgroundMotionPrefetch(model, seq);
+      }
 
       // Auto-capture real rendered 160x160 portrait thumbnail if missing
       if (!model.thumbUrl && !state.batchThumbRunning && model.source !== 'memory') {
@@ -1043,6 +1465,17 @@
 
     if (state.activeEngine === 'live2d') {
       if (activeTab === 'motions') {
+        const pf = state.motionPrefetchState;
+        if (pf && state.activeModel && pf.modelId === state.activeModel.id && pf.done < pf.total) {
+          const pct = pf.total > 0 ? Math.min(100, Math.round((pf.done / pf.total) * 100)) : 0;
+          const pfBar = document.createElement('div');
+          pfBar.className = 'motion-prefetch-bar';
+          pfBar.innerHTML = `
+            <span class="motion-prefetch-label">后台预热动作 ${pf.done}/${pf.total}</span>
+            <span class="motion-prefetch-track"><span class="motion-prefetch-fill" style="width:${pct}%"></span></span>
+          `;
+          contentContainer.appendChild(pfBar);
+        }
         const list = (data.motions || []).filter((m) => !q || `${m.name} ${m.group}`.toLowerCase().includes(q));
         if (list.length === 0) {
           contentContainer.innerHTML = `<div class="empty-mini">${t('noItems')}</div>`;
@@ -2473,6 +2906,20 @@
     // Inspector search & collapse
     $('btn-clear-active-cache').addEventListener('click', () => {
       if (state.activeModel) clearSingleModelCache(state.activeModel);
+    });
+    $('btn-remove-active-local').addEventListener('click', () => {
+      if (state.activeModel) removeLocalModel(state.activeModel);
+    });
+    $('btn-restore-hidden-models').addEventListener('click', async () => {
+      const res = await fetch('/api/models/restore-hidden', { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        state.libraryModels = data.models || [];
+        state.hiddenLocalCount = 0;
+        syncRestoreHiddenBtn();
+        renderModelLists();
+        showToast('已恢复所有隐藏的本地模型', 'success');
+      }
     });
     $('btn-toggle-inspector').addEventListener('click', () => {
       $('inspector-dock').classList.toggle('collapsed');
