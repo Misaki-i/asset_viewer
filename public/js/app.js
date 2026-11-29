@@ -17,6 +17,7 @@
     modelDrag: true,
     showHitboxes: false,
     spinePma: true,
+    libraryView: 'flat', // 'flat' | 'tree'
   };
 
   function loadPrefs() {
@@ -38,6 +39,8 @@
     sessionModels: [],
     favorites: new Set(),
     customDirs: [],
+    githubRepos: [],
+    githubCache: { fileCount: 0, totalBytes: 0 },
     activeModel: null,
     activeEngine: null, // 'live2d' | 'spine'
     inspectorData: null,
@@ -47,6 +50,11 @@
     quickSearch: '',
     libraryFilter: 'all',
     librarySearch: '',
+    libraryRenderLimit: 60,
+    expandedFolders: new Set(),
+    folderTreeInitialized: false,
+    batchThumbRunning: false,
+    batchThumbAbort: false,
     unityfs: {
       bundles: [],
       assets: [],
@@ -297,8 +305,15 @@
       if (Array.isArray(data.customDirs)) {
         state.customDirs = data.customDirs;
       }
+      if (Array.isArray(data.githubRepos)) {
+        state.githubRepos = data.githubRepos;
+      }
+      if (data.githubCache) {
+        state.githubCache = data.githubCache;
+      }
       renderModelLists();
       renderMountedDirs();
+      renderGitHubRepos();
       if (rescan) showToast(`扫描完成，发现 ${state.libraryModels.length} 个模型`, 'success');
     } catch (err) {
       showToast(err.message, 'error');
@@ -317,9 +332,11 @@
 
     const thumb = document.createElement('div');
     thumb.className = 'model-row-thumb';
-    if (model.previewUrl) {
+    // Priority: rendered portrait thumbnail (5-10KB WebP) -> local previewUrl (never multi-MB GitHub texture atlas) -> badge
+    const thumbSrc = model.thumbUrl || (model.source !== 'github' ? model.previewUrl : null);
+    if (thumbSrc) {
       const img = document.createElement('img');
-      img.src = model.previewUrl;
+      img.src = thumbSrc;
       img.alt = model.name;
       img.loading = 'lazy';
       img.onerror = () => {
@@ -344,7 +361,18 @@
     fmtBadge.textContent = model.format || (model.engine === 'spine' ? 'Spine' : 'Live2D');
     meta.appendChild(fmtBadge);
 
-    if (model.source === 'remote') {
+    if (model.source === 'github') {
+      const b = document.createElement('span');
+      b.className = 'badge badge-github';
+      b.textContent = 'GitHub';
+      meta.appendChild(b);
+      if (model.cached) {
+        const cb = document.createElement('span');
+        cb.className = 'badge badge-cached';
+        cb.textContent = t('filterCached');
+        meta.appendChild(cb);
+      }
+    } else if (model.source === 'remote') {
       const b = document.createElement('span');
       b.className = 'badge badge-neutral';
       b.textContent = 'Remote';
@@ -408,10 +436,147 @@
     return div;
   }
 
+  function buildLibraryFolderTree(models) {
+    const root = { key: '__root__', name: '', children: new Map(), models: [] };
+
+    for (const m of models) {
+      const rootBucket = m.rootLabel || (m.source === 'github' ? 'GitHub' : m.source === 'sample' ? '内置示例' : '本地模型');
+      const dirParts = m.relDir ? m.relDir.split('/').filter(Boolean) : [];
+      // Treat the leaf folder as the model's own folder if there are multiple segments
+      const folderParts = dirParts.length > 1 ? [rootBucket, ...dirParts.slice(0, -1)] : [rootBucket];
+
+      let cur = root;
+      let pathKey = '';
+      for (const seg of folderParts) {
+        pathKey = pathKey ? `${pathKey}/${seg}` : seg;
+        if (!cur.children.has(seg)) {
+          cur.children.set(seg, { key: pathKey, name: seg, children: new Map(), models: [] });
+        }
+        cur = cur.children.get(seg);
+      }
+      cur.models.push(m);
+    }
+
+    // Compact single-child intermediate folders (except top-level root buckets) & compute total counts
+    function finalize(node, isTopBucket) {
+      let childList = Array.from(node.children.values()).map((ch) => finalize(ch, false));
+      childList.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+
+      if (!isTopBucket && node.models.length === 0 && childList.length === 1) {
+        const only = childList[0];
+        return {
+          key: only.key,
+          name: `${node.name}/${only.name}`,
+          children: only.children,
+          models: only.models,
+          totalCount: only.totalCount,
+        };
+      }
+
+      const sortedModels = [...node.models].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+      const totalCount = sortedModels.length + childList.reduce((acc, c) => acc + c.totalCount, 0);
+      return {
+        key: node.key,
+        name: node.name,
+        children: childList,
+        models: sortedModels,
+        totalCount,
+      };
+    }
+
+    const roots = Array.from(root.children.values()).map((ch) => finalize(ch, true));
+    roots.sort((a, b) => a.name.localeCompare(b.name));
+    return roots;
+  }
+
+  function collectAllFolderKeys(nodes, out = []) {
+    for (const n of nodes) {
+      out.push(n.key);
+      if (n.children && n.children.length > 0) collectAllFolderKeys(n.children, out);
+    }
+    return out;
+  }
+
+  function renderFolderTreeNodes(nodes, container, forceExpand = false) {
+    for (const node of nodes) {
+      const group = document.createElement('div');
+      group.className = 'folder-group';
+      const isOpen = forceExpand || state.expandedFolders.has(node.key);
+
+      const row = document.createElement('div');
+      row.className = 'folder-row';
+      row.innerHTML = `
+        <span class="folder-chevron">${isOpen ? '▾' : '▸'}</span>
+        <svg class="folder-icon" viewBox="0 0 20 20" width="14" height="14" fill="currentColor"><path d="M2.5 5.5A1.5 1.5 0 014 4h3.6l1.5 1.8H16A1.5 1.5 0 0117.5 7.3v7.2A1.5 1.5 0 0116 16H4a1.5 1.5 0 01-1.5-1.5v-9z"/></svg>
+        <span class="folder-name" title="${escapeHtml(node.name)}">${escapeHtml(node.name)}</span>
+        <span class="folder-count">${node.totalCount}</span>
+      `;
+      group.appendChild(row);
+
+      const childrenBox = document.createElement('div');
+      childrenBox.className = 'folder-children';
+      childrenBox.hidden = !isOpen;
+
+      const populateChildren = () => {
+        if (childrenBox.dataset.populated === '1') return;
+        childrenBox.dataset.populated = '1';
+        if (node.children.length > 0) {
+          renderFolderTreeNodes(node.children, childrenBox, forceExpand);
+        }
+        for (const m of node.models) {
+          const item = document.createElement('div');
+          item.className = `folder-model-row${state.activeModel && state.activeModel.id === m.id ? ' active' : ''}`;
+          const leafName = m.relDir ? m.relDir.split('/').filter(Boolean).pop() : m.name;
+          const labelText = (m.name && !m.name.includes(' / ')) ? m.name : leafName;
+          const thumbMarkup = m.thumbUrl
+            ? `<span class="folder-model-thumb"><img src="${escapeHtml(m.thumbUrl)}" alt="" loading="lazy" /></span>`
+            : `<span class="badge ${m.engine === 'spine' ? 'badge-spine' : 'badge-l2d'}">${m.engine === 'spine' ? 'SP' : 'L2D'}</span>`;
+          item.innerHTML = `
+            ${thumbMarkup}
+            <span class="folder-model-name" title="${escapeHtml(m.name)}">${escapeHtml(labelText)}</span>
+            ${m.cached ? `<span class="badge badge-cached">${escapeHtml(t('filterCached'))}</span>` : ''}
+            ${state.favorites.has(m.id) ? '<span style="color:#f59e0b;font-size:11px;">★</span>' : ''}
+          `;
+          item.addEventListener('click', () => loadModel(m));
+          childrenBox.appendChild(item);
+        }
+      };
+
+      if (isOpen) populateChildren();
+
+      row.addEventListener('click', () => {
+        const nowOpen = childrenBox.hidden;
+        if (nowOpen) {
+          state.expandedFolders.add(node.key);
+          populateChildren();
+        } else {
+          state.expandedFolders.delete(node.key);
+        }
+        childrenBox.hidden = !nowOpen;
+        row.querySelector('.folder-chevron').textContent = nowOpen ? '▾' : '▸';
+      });
+
+      group.appendChild(childrenBox);
+      container.appendChild(group);
+    }
+  }
+
   function renderModelLists() {
     const all = allAvailableModels();
     $('session-count').textContent = String(all.length);
     $('menu-library-count').textContent = String(state.libraryModels.length);
+
+    const cachedCount = all.filter((m) => m.cached).length;
+    const cachedBadge = $('cached-filter-count');
+    if (cachedBadge) cachedBadge.textContent = String(cachedCount);
+
+    // Sync view mode switcher UI
+    const isTree = prefs.libraryView === 'tree';
+    document.querySelectorAll('#library-view-switch .seg-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.view === prefs.libraryView);
+    });
+    const treeActions = $('library-tree-actions');
+    if (treeActions) treeActions.hidden = !isTree;
 
     // Compact list in Viewer mode
     const viewerList = $('viewer-model-list');
@@ -429,6 +594,8 @@
     const filtered = all.filter((m) => {
       if (state.libraryFilter === 'live2d' && m.engine !== 'live2d') return false;
       if (state.libraryFilter === 'spine' && m.engine !== 'spine') return false;
+      if (state.libraryFilter === 'github' && m.source !== 'github') return false;
+      if (state.libraryFilter === 'cached' && !m.cached) return false;
       if (state.libraryFilter === 'favorite' && !state.favorites.has(m.id)) return false;
       if (q) {
         const hay = `${m.name} ${m.format || ''} ${m.relDir || ''} ${m.rootLabel || ''}`.toLowerCase();
@@ -438,9 +605,37 @@
     });
 
     if (filtered.length === 0) {
-      libList.innerHTML = `<div class="empty-mini">没有匹配的模型</div>`;
-    } else {
-      filtered.forEach((m) => libList.appendChild(renderModelRow(m, false)));
+      libList.innerHTML = `<div class="empty-mini">${state.libraryFilter === 'cached' ? '暂无已缓存的 GitHub 模型，点击任意模型加载后会自动缓存' : '没有匹配的模型'}</div>`;
+      return;
+    }
+
+    if (isTree) {
+      const treeRoots = buildLibraryFolderTree(filtered);
+      // On first open in tree mode, expand top-level buckets so user immediately sees subfolders
+      if (!state.folderTreeInitialized) {
+        state.folderTreeInitialized = true;
+        treeRoots.forEach((r) => state.expandedFolders.add(r.key));
+      }
+      const autoExpand = Boolean(q) || state.libraryFilter === 'cached' || state.libraryFilter === 'favorite';
+      renderFolderTreeNodes(treeRoots, libList, autoExpand);
+      state._lastTreeRoots = treeRoots;
+      return;
+    }
+
+    const limit = state.libraryRenderLimit || 60;
+    const visible = filtered.slice(0, limit);
+    visible.forEach((m) => libList.appendChild(renderModelRow(m, false)));
+    if (filtered.length > limit) {
+      const moreBtn = document.createElement('button');
+      moreBtn.type = 'button';
+      moreBtn.className = 'btn btn-outline';
+      moreBtn.style.marginTop = '6px';
+      moreBtn.textContent = `加载更多（已显示 ${visible.length} / ${filtered.length}）`;
+      moreBtn.addEventListener('click', () => {
+        state.libraryRenderLimit += 80;
+        renderModelLists();
+      });
+      libList.appendChild(moreBtn);
     }
   }
 
@@ -459,6 +654,39 @@
     $('quick-panel').hidden = true;
   }
 
+  async function prefetchGitHubModel(model) {
+    if (!model || model.source !== 'github') return;
+    try {
+      const res = await fetch(`/api/models/${encodeURIComponent(model.id)}/prefetch`, { method: 'POST' });
+      if (!res.ok || !res.body) return;
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() || '';
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          try {
+            const ev = JSON.parse(line);
+            if (ev.type === 'start' && ev.total > 0) {
+              setLoading(true, `正在并发拉取 GitHub 资源 (0/${ev.total})...`);
+            } else if (ev.type === 'progress') {
+              setLoading(true, `正在拉取 GitHub 资源 (${ev.done}/${ev.total}) · ${ev.file || ''}`);
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+    } catch {
+      // non-fatal; direct load will still proceed
+    }
+  }
+
   async function loadModel(model) {
     setLoading(true, t('loadingModel'));
     try {
@@ -474,6 +702,12 @@
 
       $('inspector-dock').hidden = false;
       $('inspector-dock').classList.remove('collapsed');
+
+      if (model.source === 'github') {
+        await prefetchGitHubModel(model);
+        model.cached = true;
+        setLoading(true, '正在初始化 WebGL 渲染...');
+      }
 
       let inspectorData;
       if (model.engine === 'live2d') {
@@ -503,18 +737,7 @@
       $('active-model-tag').textContent = (model.format || model.engine).toUpperCase();
       $('active-model-name').textContent = model.name;
       $('active-model-sub').textContent = model.relDir || model.remoteUrl || model.rootLabel || 'Local Session';
-      const thumbEl = $('active-thumb');
-      thumbEl.innerHTML = '';
-      if (model.previewUrl) {
-        const img = document.createElement('img');
-        img.src = model.previewUrl;
-        img.onerror = () => {
-          thumbEl.innerHTML = `<span class="thumb-badge">${model.engine === 'spine' ? 'SPINE' : 'L2D'}</span>`;
-        };
-        thumbEl.appendChild(img);
-      } else {
-        thumbEl.innerHTML = `<span class="thumb-badge">${model.engine === 'spine' ? 'SPINE' : 'L2D'}</span>`;
-      }
+      renderActiveCardThumb(model);
 
       // Sync favorite icon & Quick Panel visibility
       $('st-favorite').classList.toggle('favorited', state.favorites.has(model.id));
@@ -526,6 +749,16 @@
         loadModelFileTree(model);
       }
       showStageBanner(`已加载 ${model.name} (${model.format})`);
+
+      // Auto-capture real rendered 160x160 portrait thumbnail if missing
+      if (!model.thumbUrl && !state.batchThumbRunning && model.source !== 'memory') {
+        const capturedId = model.id;
+        setTimeout(() => {
+          if (state.activeModel && state.activeModel.id === capturedId && !state.activeModel.thumbUrl) {
+            saveModelThumbnail(state.activeModel, 'auto', true);
+          }
+        }, 420);
+      }
     } catch (err) {
       console.error(err);
       showToast(`模型加载失败: ${err.message || err}`, 'error');
@@ -898,9 +1131,9 @@
   // Model file structure inspector
   async function loadModelFileTree(model) {
     const container = $('files-list');
-    if (!model || !model.rootKey) {
+    if (!model || (!model.rootKey && model.source !== 'github')) {
       $('files-count').textContent = '0';
-      container.innerHTML = `<div class="empty-mini">仅本地库模型支持文件结构检视</div>`;
+      container.innerHTML = `<div class="empty-mini">仅本地库或 GitHub 仓库模型支持文件结构检视</div>`;
       return;
     }
     try {
@@ -1391,6 +1624,148 @@
     }
   }
 
+  // GitHub Private Repos & Cache Management
+  function openSettingsTab(tab) {
+    $('settings-modal').hidden = false;
+    document.querySelectorAll('#settings-nav .settings-nav-item').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tab === tab);
+    });
+    document.querySelectorAll('.settings-pane').forEach((p) => {
+      p.hidden = p.dataset.pane !== tab;
+    });
+    if (tab === 'github') {
+      refreshGitHubStatus();
+    }
+  }
+
+  async function refreshGitHubStatus() {
+    try {
+      const res = await fetch('/api/github/repos');
+      const data = await res.json();
+      if (res.ok) {
+        state.githubRepos = data.repos || [];
+        state.githubCache = data.cache || { fileCount: 0, totalBytes: 0 };
+        renderGitHubRepos();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function renderGitHubRepos() {
+    const statsEl = $('gh-cache-stats');
+    if (statsEl) {
+      const c = state.githubCache || { fileCount: 0, totalBytes: 0 };
+      statsEl.textContent = `已缓存 ${c.fileCount} 个文件 · ${formatBytes(c.totalBytes)}`;
+    }
+
+    const list = $('gh-repos-list');
+    if (!list) return;
+    list.innerHTML = '';
+
+    if (!state.githubRepos || state.githubRepos.length === 0) {
+      list.innerHTML = '<div class="empty-mini">尚未配置任何 GitHub 仓库</div>';
+      return;
+    }
+
+    state.githubRepos.forEach((r) => {
+      const card = document.createElement('div');
+      card.className = 'gh-repo-card';
+      const subParts = [`@${r.branch}`];
+      if (r.subPath) subParts.push(`/${r.subPath}`);
+      subParts.push(r.hasToken ? `Token: ${r.tokenPreview}` : '无 Token (公开)');
+      card.innerHTML = `
+        <div class="gh-repo-info">
+          <div class="gh-repo-title">
+            <span>${escapeHtml(r.owner)}/${escapeHtml(r.repo)}</span>
+            <span class="badge ${r.isPrivate ? 'badge-spine' : 'badge-neutral'}">${r.isPrivate ? 'Private' : 'Public'}</span>
+            <span class="badge badge-l2d">${r.modelCount || 0} 个模型</span>
+          </div>
+          <div class="gh-repo-sub" title="${escapeHtml(subParts.join(' · '))}">${escapeHtml(subParts.join(' · '))}</div>
+        </div>
+        <div class="gh-repo-actions">
+          <button class="btn-mini-outline" data-act="rescan" type="button">重扫</button>
+          <button class="btn-mini-outline" data-act="delete" style="color:var(--danger);" type="button">移除</button>
+        </div>
+      `;
+
+      card.querySelector('[data-act="rescan"]').addEventListener('click', async () => {
+        setLoading(true, `正在扫描 GitHub: ${r.owner}/${r.repo}...`);
+        try {
+          const res = await fetch(`/api/github/repos/${encodeURIComponent(r.id)}/scan`, { method: 'POST' });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || '扫描失败');
+          state.githubRepos = data.repos || [];
+          state.githubCache = data.cache || state.githubCache;
+          state.libraryModels = data.models || [];
+          renderGitHubRepos();
+          renderModelLists();
+          showToast(`扫描完成：发现 ${data.discoveredCount} 个模型`, 'success');
+        } catch (err) {
+          showToast(err.message || '扫描失败', 'error');
+        } finally {
+          setLoading(false);
+        }
+      });
+
+      card.querySelector('[data-act="delete"]').addEventListener('click', async () => {
+        if (!confirm(`确定移除 GitHub 仓库 "${r.owner}/${r.repo}" 及其本地缓存吗？`)) return;
+        const res = await fetch(`/api/github/repos/${encodeURIComponent(r.id)}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (res.ok) {
+          state.githubRepos = data.repos || [];
+          state.githubCache = data.cache || { fileCount: 0, totalBytes: 0 };
+          state.libraryModels = data.models || [];
+          renderGitHubRepos();
+          renderModelLists();
+          showToast('已移除仓库及缓存', 'success');
+        }
+      });
+
+      list.appendChild(card);
+    });
+  }
+
+  async function handleAddGitHubRepo() {
+    const repo = $('gh-repo-input').value.trim();
+    const branch = $('gh-branch-input').value.trim();
+    const subPath = $('gh-subpath-input').value.trim();
+    const token = $('gh-token-input').value.trim();
+    if (!repo) {
+      showToast('请输入 GitHub 仓库名（如 owner/repo）或完整 URL', 'error');
+      return;
+    }
+    const btn = $('btn-add-gh-repo');
+    btn.disabled = true;
+    setLoading(true, '正在连接 GitHub 并扫描仓库...');
+    try {
+      const res = await fetch('/api/github/repos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ repo, branch, subPath, token }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '连接失败');
+
+      $('gh-repo-input').value = '';
+      $('gh-branch-input').value = '';
+      $('gh-subpath-input').value = '';
+      $('gh-token-input').value = '';
+
+      state.githubRepos = data.repos || [];
+      state.githubCache = data.cache || state.githubCache;
+      state.libraryModels = data.models || [];
+      renderGitHubRepos();
+      renderModelLists();
+      showToast(`已连接 ${data.repo.owner}/${data.repo.repo}，发现 ${data.discoveredCount} 个模型`, 'success');
+    } catch (err) {
+      showToast(err.message || '连接失败', 'error');
+    } finally {
+      btn.disabled = false;
+      setLoading(false);
+    }
+  }
+
   // Mounted local directories in Settings
   function renderMountedDirs() {
     const list = $('mounted-dirs-list');
@@ -1423,6 +1798,188 @@
       });
       list.appendChild(row);
     });
+  }
+
+  // --- Rendered Portrait Thumbnail System (160x160 WebP, ~6KB) ---
+  function renderActiveCardThumb(model) {
+    const thumbEl = $('active-thumb');
+    if (!thumbEl || !model) return;
+    thumbEl.innerHTML = '';
+    const src = model.thumbUrl || (model.source !== 'github' ? model.previewUrl : null);
+    if (src) {
+      const img = document.createElement('img');
+      img.src = src;
+      img.onerror = () => {
+        thumbEl.innerHTML = `<span class="thumb-badge">${model.engine === 'spine' ? 'SPINE' : 'L2D'}</span>`;
+      };
+      thumbEl.appendChild(img);
+    } else {
+      thumbEl.innerHTML = `<span class="thumb-badge">${model.engine === 'spine' ? 'SPINE' : 'L2D'}</span>`;
+    }
+  }
+
+  function captureModelThumbnailDataUrl(mode = 'auto') {
+    if (!state.activeModel) return null;
+    const srcCanvas = state.activeEngine === 'live2d' ? live2dCanvas : spineCanvas;
+    if (!srcCanvas || srcCanvas.width < 10 || srcCanvas.height < 10) return null;
+
+    if (state.activeEngine === 'live2d' && live2dEngine && live2dEngine.app) {
+      live2dEngine.app.renderer.render(live2dEngine.app.stage);
+    }
+
+    const srcW = srcCanvas.width;
+    const srcH = srcCanvas.height;
+
+    let cropX = 0;
+    let cropY = 0;
+    let cropSize = Math.min(srcW, srcH);
+
+    if (mode === 'viewport') {
+      cropSize = Math.min(srcW, srcH) * 0.84;
+      cropX = (srcW - cropSize) / 2;
+      cropY = (srcH - cropSize) / 2;
+    } else {
+      // Probe alpha bounding box on a fast downscaled canvas (< 1ms)
+      const probeMax = 240;
+      const scale = Math.min(probeMax / srcW, probeMax / srcH, 1);
+      const pw = Math.max(16, Math.round(srcW * scale));
+      const ph = Math.max(16, Math.round(srcH * scale));
+      const probe = document.createElement('canvas');
+      probe.width = pw;
+      probe.height = ph;
+      const pctx = probe.getContext('2d', { willReadFrequently: true });
+      pctx.drawImage(srcCanvas, 0, 0, pw, ph);
+      const imgData = pctx.getImageData(0, 0, pw, ph).data;
+
+      let minX = pw;
+      let minY = ph;
+      let maxX = -1;
+      let maxY = -1;
+      for (let y = 0; y < ph; y++) {
+        for (let x = 0; x < pw; x++) {
+          if (imgData[(y * pw + x) * 4 + 3] > 20) {
+            if (x < minX) minX = x;
+            if (y < minY) minY = y;
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+
+      if (maxX <= minX || maxY <= minY) {
+        return null; // Canvas has no rendered pixels yet
+      }
+
+      const bx = minX / scale;
+      const by = minY / scale;
+      const bw = (maxX - minX + 1) / scale;
+      const bh = (maxY - minY + 1) / scale;
+      const cx = bx + bw / 2;
+
+      if (bh > bw * 1.25) {
+        // Tall full-body character: bias crop toward upper half (face/bust)
+        cropSize = Math.min(bh, Math.max(bw * 1.15, bh * 0.56));
+        cropX = cx - cropSize / 2;
+        cropY = by - cropSize * 0.04;
+      } else {
+        cropSize = Math.max(bw, bh) * 1.08;
+        cropX = cx - cropSize / 2;
+        cropY = by + bh / 2 - cropSize / 2;
+      }
+    }
+
+    const outSize = 160;
+    const out = document.createElement('canvas');
+    out.width = outSize;
+    out.height = outSize;
+    const octx = out.getContext('2d');
+    octx.fillStyle = '#3c4050';
+    octx.fillRect(0, 0, outSize, outSize);
+    octx.imageSmoothingEnabled = true;
+    octx.imageSmoothingQuality = 'high';
+    octx.drawImage(srcCanvas, cropX, cropY, cropSize, cropSize, 0, 0, outSize, outSize);
+
+    let dataUrl = out.toDataURL('image/webp', 0.86);
+    if (!dataUrl.startsWith('data:image/webp')) {
+      dataUrl = out.toDataURL('image/png');
+    }
+    return dataUrl;
+  }
+
+  async function saveModelThumbnail(model, mode = 'auto', silent = false) {
+    if (!model || !model.id || model.source === 'memory') return false;
+    const dataUrl = captureModelThumbnailDataUrl(mode);
+    if (!dataUrl) {
+      if (!silent) showToast('当前画面无可截取的角色内容', 'error');
+      return false;
+    }
+    try {
+      const res = await fetch(`/api/models/${encodeURIComponent(model.id)}/thumbnail`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dataUrl }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.thumbUrl) {
+        if (!silent) showToast(data.error || '保存缩略图失败', 'error');
+        return false;
+      }
+      model.thumbUrl = data.thumbUrl;
+      state.libraryModels.forEach((m) => { if (m.id === model.id) m.thumbUrl = data.thumbUrl; });
+      state.sessionModels.forEach((m) => { if (m.id === model.id) m.thumbUrl = data.thumbUrl; });
+      if (state.activeModel && state.activeModel.id === model.id) {
+        renderActiveCardThumb(model);
+      }
+      renderModelLists();
+      if (!silent) showToast('已更新模型缩略图', 'success');
+      return true;
+    } catch {
+      if (!silent) showToast('保存缩略图失败', 'error');
+      return false;
+    }
+  }
+
+  async function runBatchThumbnails() {
+    const btn = $('btn-batch-thumbs');
+    if (state.batchThumbRunning) {
+      state.batchThumbAbort = true;
+      return;
+    }
+
+    const targets = allAvailableModels().filter(
+      (m) => !m.thumbUrl && m.source !== 'memory' && (m.source !== 'github' || m.cached)
+    );
+    if (targets.length === 0) {
+      showToast('当前所有已缓存与本地模型均已有缩略图');
+      return;
+    }
+
+    state.batchThumbRunning = true;
+    state.batchThumbAbort = false;
+    let okCount = 0;
+
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        if (state.batchThumbAbort) break;
+        const m = targets[i];
+        btn.textContent = `停止 (${i + 1}/${targets.length})`;
+        await loadModel(m);
+        await new Promise((r) => setTimeout(r, 260));
+        if (state.batchThumbAbort) break;
+        const saved = await saveModelThumbnail(m, 'auto', true);
+        if (saved) okCount += 1;
+      }
+      showToast(
+        state.batchThumbAbort
+          ? `已停止批量生成，本次生成 ${okCount} 张缩略图`
+          : `批量生成完成：已保存 ${okCount} 张角色缩略图`,
+        'success'
+      );
+    } finally {
+      state.batchThumbRunning = false;
+      state.batchThumbAbort = false;
+      btn.textContent = t('genThumbsBtn');
+    }
   }
 
   // Screenshot Export
@@ -1565,6 +2122,7 @@
     $('btn-empty-pick').addEventListener('click', () => $('input-files').click());
     $('btn-empty-library').addEventListener('click', () => switchMode('library'));
     $('btn-open-library-inline').addEventListener('click', () => switchMode('library'));
+    $('btn-open-github-inline').addEventListener('click', () => openSettingsTab('github'));
 
     $('input-folder').addEventListener('change', (e) => {
       handleIncomingFiles(e.target.files);
@@ -1656,18 +2214,38 @@
     $('btn-rescan-lib').addEventListener('click', () => fetchLibrary(true));
     $('btn-rescan-settings').addEventListener('click', () => fetchLibrary(true));
 
-    // Library search & filters
+    // Library search, filters & folder tree view
     $('library-search').addEventListener('input', (e) => {
       state.librarySearch = e.target.value;
+      state.libraryRenderLimit = 60;
       renderModelLists();
     });
     document.querySelectorAll('.filter-pill').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.libraryFilter = btn.dataset.filter;
+        state.libraryRenderLimit = 60;
         document.querySelectorAll('.filter-pill').forEach((b) => b.classList.toggle('active', b === btn));
         renderModelLists();
       });
     });
+    document.querySelectorAll('#library-view-switch .seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        prefs.libraryView = btn.dataset.view;
+        savePrefs();
+        renderModelLists();
+      });
+    });
+    $('btn-tree-expand-all').addEventListener('click', () => {
+      if (state._lastTreeRoots) {
+        collectAllFolderKeys(state._lastTreeRoots).forEach((k) => state.expandedFolders.add(k));
+        renderModelLists();
+      }
+    });
+    $('btn-tree-collapse-all').addEventListener('click', () => {
+      state.expandedFolders.clear();
+      renderModelLists();
+    });
+    $('btn-batch-thumbs').addEventListener('click', runBatchThumbnails);
 
     // Inspector search & collapse
     $('btn-toggle-inspector').addEventListener('click', () => {
@@ -1759,6 +2337,9 @@
       applyLayoutAndSettingsUI();
     });
     $('st-screenshot').addEventListener('click', exportScreenshot);
+    $('st-set-thumb').addEventListener('click', () => {
+      if (state.activeModel) saveModelThumbnail(state.activeModel, 'viewport', false);
+    });
     $('st-favorite').addEventListener('click', toggleFavoriteCurrent);
 
     // Settings Modal
@@ -1773,11 +2354,24 @@
     });
 
     document.querySelectorAll('#settings-nav .settings-nav-item').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const tab = btn.dataset.tab;
-        document.querySelectorAll('#settings-nav .settings-nav-item').forEach((b) => b.classList.toggle('active', b === btn));
-        document.querySelectorAll('.settings-pane').forEach((p) => { p.hidden = p.dataset.pane !== tab; });
+      btn.addEventListener('click', () => openSettingsTab(btn.dataset.tab));
+    });
+
+    $('btn-add-gh-repo').addEventListener('click', handleAddGitHubRepo);
+    $('btn-clear-gh-cache').addEventListener('click', async () => {
+      const res = await fetch('/api/github/cache/clear', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
       });
+      const data = await res.json();
+      if (res.ok) {
+        state.githubCache = data.cache || { fileCount: 0, totalBytes: 0 };
+        state.libraryModels.forEach((m) => { if (m.source === 'github') m.cached = false; });
+        renderGitHubRepos();
+        renderModelLists();
+        showToast('已清空 GitHub 本地缓存', 'success');
+      }
     });
 
     // Settings controls

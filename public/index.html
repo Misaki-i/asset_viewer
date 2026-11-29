@@ -133,6 +133,7 @@
           <div class="mini-header">
             <span class="mini-title" data-i18n="availableModels">可用模型</span>
             <div class="mini-actions">
+              <button class="text-btn" id="btn-open-github-inline" type="button">GitHub 私有库</button>
               <button class="text-btn" id="btn-open-library-inline" type="button" data-i18n="browseAll">全部资源库</button>
               <button class="icon-btn-xs" id="btn-rescan-mini" type="button" title="重新扫描本地目录">
                 <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16.5 10a6.5 6.5 0 11-1.9-4.6L16.5 7"/><path d="M16.5 3.5V7H13"/></svg>
@@ -154,11 +155,27 @@
             <button class="filter-pill active" data-filter="all" type="button" data-i18n="filterAll">全部</button>
             <button class="filter-pill" data-filter="live2d" type="button">Live2D</button>
             <button class="filter-pill" data-filter="spine" type="button">Spine</button>
+            <button class="filter-pill" data-filter="github" type="button">GitHub</button>
+            <button class="filter-pill" data-filter="cached" type="button">
+              <span data-i18n="filterCached">已缓存</span>
+              <span class="filter-count-dot" id="cached-filter-count">0</span>
+            </button>
             <button class="filter-pill" data-filter="favorite" type="button">
               <svg viewBox="0 0 20 20" width="12" height="12" fill="currentColor"><path d="M10 2.5l2.3 4.7 5.2.7-3.8 3.6.9 5.2L10 14.2 5.4 16.7l.9-5.2-3.8-3.6 5.2-.7L10 2.5z"/></svg>
               <span data-i18n="filterFav">收藏</span>
             </button>
-            <button class="icon-btn-xs ml-auto" id="btn-rescan-lib" type="button" title="重新扫描">
+          </div>
+          <div class="library-view-bar">
+            <div class="segmented-control" id="library-view-switch">
+              <button class="seg-btn active" data-view="flat" type="button" data-i18n="viewFlat">列表</button>
+              <button class="seg-btn" data-view="tree" type="button" data-i18n="viewTree">按文件夹</button>
+            </div>
+            <div class="library-tree-actions" id="library-tree-actions" hidden>
+              <button class="text-btn" id="btn-tree-expand-all" type="button" data-i18n="expandAll">展开</button>
+              <button class="text-btn" id="btn-tree-collapse-all" type="button" data-i18n="collapseAll">折叠</button>
+            </div>
+            <button class="btn-mini-outline ml-auto" id="btn-batch-thumbs" type="button" title="为已缓存和本地模型批量渲染生成缩略图" data-i18n="genThumbsBtn">生成缩略图</button>
+            <button class="icon-btn-xs" id="btn-rescan-lib" type="button" title="重新扫描">
               <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16.5 10a6.5 6.5 0 11-1.9-4.6L16.5 7"/><path d="M16.5 3.5V7H13"/></svg>
             </button>
           </div>
@@ -400,6 +417,9 @@
           <button class="stage-tool-btn" id="st-screenshot" type="button" title="导出 PNG 截图 (S)">
             <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5A1.5 1.5 0 015.5 5H7l1.2-1.5h3.6L13 5h1.5A1.5 1.5 0 0116 6.5v8a1.5 1.5 0 01-1.5 1.5h-9A1.5 1.5 0 014 14.5v-8z"/><circle cx="10" cy="10.5" r="2.6"/></svg>
           </button>
+          <button class="stage-tool-btn" id="st-set-thumb" type="button" title="将当前视角设为模型缩略图">
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="14" height="12" rx="2"/><circle cx="7.5" cy="8.5" r="1.2"/><path d="M4 14l4-4 3 3 2.2-2.2L16 13.5"/></svg>
+          </button>
           <button class="stage-tool-btn" id="st-favorite" type="button" title="收藏当前模型">
             <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M10 3l2.1 4.4 4.9.7-3.5 3.4.8 4.8L10 14l-4.3 2.3.8-4.8L3 8.1l4.9-.7L10 3z"/></svg>
           </button>
@@ -448,6 +468,7 @@
           <button class="settings-nav-item active" data-tab="general" type="button" data-i18n="tabGeneral">通用</button>
           <button class="settings-nav-item" data-tab="display" type="button" data-i18n="tabDisplay">显示与交互</button>
           <button class="settings-nav-item" data-tab="library" type="button" data-i18n="tabLibrary">本地目录</button>
+          <button class="settings-nav-item" data-tab="github" type="button" data-i18n="tabGitHub">GitHub 私有库</button>
           <button class="settings-nav-item" data-tab="about" type="button" data-i18n="tabAbout">关于</button>
         </nav>
 
@@ -556,7 +577,37 @@
             </div>
           </div>
 
-          <!-- Tab 4: About -->
+          <!-- Tab 4: GitHub Private Repos -->
+          <div class="settings-pane" data-pane="github" hidden>
+            <div class="setting-group">
+              <div class="setting-group-title" data-i18n="ghAddTitle">添加 GitHub 私有/公开模型仓库</div>
+              <p class="setting-desc" data-i18n="ghAddDesc">Token 仅保存在本机数据目录（data/state.json，已加入 .gitignore），由本地 Node.js 代理拉取并自动缓存。推荐使用仅含该仓库 Contents: Read-only 权限的 Fine-grained Token。</p>
+              <div class="gh-form">
+                <input type="text" id="gh-repo-input" class="text-input" placeholder="owner/repo 或 https://github.com/owner/repo" autocomplete="off" />
+                <div class="gh-form-row">
+                  <input type="text" id="gh-branch-input" class="text-input" placeholder="分支（留空自动识别）" autocomplete="off" />
+                  <input type="text" id="gh-subpath-input" class="text-input" placeholder="子目录（可选，如 spine）" autocomplete="off" />
+                </div>
+                <input type="password" id="gh-token-input" class="text-input" placeholder="GitHub Token (ghp_... / github_pat_...，公开库可留空)" autocomplete="off" />
+                <button class="btn btn-primary" id="btn-add-gh-repo" type="button" data-i18n="ghConnectScan">连接并扫描仓库</button>
+              </div>
+            </div>
+
+            <div class="setting-group">
+              <div class="setting-group-title" data-i18n="ghReposTitle">已连接的仓库</div>
+              <div class="gh-repos-list" id="gh-repos-list"></div>
+            </div>
+
+            <div class="setting-group">
+              <div class="setting-group-title" data-i18n="ghCacheTitle">本地文件缓存</div>
+              <div class="gh-cache-row">
+                <span id="gh-cache-stats">已缓存 0 个文件 · 0 B</span>
+                <button class="btn btn-outline" style="height:32px;font-size:12px;" id="btn-clear-gh-cache" type="button" data-i18n="ghClearCache">清空本地缓存</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 5: About -->
           <div class="settings-pane" data-pane="about" hidden>
             <div class="setting-group">
               <div class="setting-group-title">AssetViewer · Live2D &amp; Spine Workbench</div>

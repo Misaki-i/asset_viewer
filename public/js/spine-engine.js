@@ -40,11 +40,16 @@ class SpineEngine {
   }
 
   async _ensureRuntime(minorVersion) {
-    const ver = ['4.0', '4.1', '4.2'].includes(minorVersion) ? minorVersion : '4.2';
-    if (this.runtimes[ver]) return this.runtimes[ver];
+    const ver = ['3.8', '4.0', '4.1', '4.2'].includes(minorVersion) ? minorVersion : '4.2';
+    if (this.runtimes[ver]) {
+      // Restore active global `spine` reference (required by Spine 3.8 internal globals)
+      window.spine = this.runtimes[ver];
+      return this.runtimes[ver];
+    }
 
     const src = `/vendor/spine/spine-webgl-${ver}.js`;
-    const prevSpine = window.spine;
+    // Isolate global `window.spine` so loading 3.8 vs 4.x never mutates a previously cached runtime
+    window.spine = undefined;
     await new Promise((resolve, reject) => {
       const script = document.createElement('script');
       script.src = src;
@@ -55,9 +60,6 @@ class SpineEngine {
     const loaded = window.spine;
     if (!loaded) throw new Error(`Spine ${ver} 运行时初始化失败`);
     this.runtimes[ver] = loaded;
-    if (prevSpine && prevSpine !== loaded) {
-      window.spine = loaded;
-    }
     return loaded;
   }
 
@@ -80,26 +82,60 @@ class SpineEngine {
     if (this.gl) {
       this.gl.viewport(0, 0, w, h);
     }
-    if (this.sceneRenderer) {
-      this.sceneRenderer.resize(this.spine.ResizeMode.Expand);
+    if (this.sceneRenderer && this.spine) {
+      const webglNs = this.spine.webgl || this.spine;
+      this.sceneRenderer.resize(webglNs.ResizeMode.Expand);
     }
+  }
+
+  async _detectSpineMinor(modelDesc) {
+    if (!modelDesc.spineVersionAuto && modelDesc.spineMinor) {
+      return modelDesc.spineMinor;
+    }
+    try {
+      const res = await fetch(modelDesc.entryUrl);
+      if (!res.ok) return modelDesc.spineMinor || '4.2';
+      if (modelDesc.isBinary) {
+        const buf = await res.arrayBuffer();
+        const bytes = new Uint8Array(buf, 0, Math.min(buf.byteLength, 128));
+        let text = '';
+        for (let i = 0; i < bytes.length; i++) text += String.fromCharCode(bytes[i]);
+        const m = text.match(/([34]\.\d+)\.\d+/) || text.match(/([34]\.\d+)/);
+        if (m) return m[1];
+      } else {
+        const text = await res.text();
+        const m = text.slice(0, 1024).match(/"spine"\s*:\s*"([34]\.\d+)/);
+        if (m) return m[1];
+      }
+    } catch {
+      // fallback
+    }
+    return modelDesc.spineMinor || '4.2';
   }
 
   async load(modelDesc) {
     this.unload();
     this.canvas.hidden = false;
 
-    const spineLib = await this._ensureRuntime(modelDesc.spineMinor || '4.2');
-    this.spine = spineLib;
+    const detectedMinor = await this._detectSpineMinor(modelDesc);
+    modelDesc.spineMinor = detectedMinor;
+    if (modelDesc.spineVersionAuto) {
+      modelDesc.format = `Spine ${detectedMinor}`;
+    }
 
-    const context = new spineLib.ManagedWebGLRenderingContext(this.canvas, {
+    const spineLib = await this._ensureRuntime(detectedMinor);
+    const webglNs = spineLib.webgl || spineLib;
+    this.spine = spineLib;
+    window.spine = spineLib;
+
+    const context = new webglNs.ManagedWebGLRenderingContext(this.canvas, {
       alpha: true,
       premultipliedAlpha: true,
       preserveDrawingBuffer: true,
     });
     this.gl = context.gl;
-    this.sceneRenderer = new spineLib.SceneRenderer(this.canvas, context);
-    this.assetManager = new spineLib.AssetManager(context);
+    this.sceneRenderer = new webglNs.SceneRenderer(this.canvas, context);
+    this.assetManager = new webglNs.AssetManager(context);
 
     this.resize();
 
@@ -127,8 +163,8 @@ class SpineEngine {
           }
           return;
         }
-        if (performance.now() - start > 30000) {
-          reject(new Error('Spine 资源加载超时'));
+        if (performance.now() - start > 120000) {
+          reject(new Error('Spine 资源加载超时（请检查网络或重试）'));
           return;
         }
         requestAnimationFrame(poll);
@@ -136,15 +172,22 @@ class SpineEngine {
       poll();
     });
 
-    const atlas = this.assetManager.require(atlasUrl);
+    const getAsset = (url) => (
+      typeof this.assetManager.require === 'function'
+        ? this.assetManager.require(url)
+        : this.assetManager.get(url)
+    );
+
+    const atlas = getAsset(atlasUrl);
+    this._normalizeAtlasPages(atlas);
     const atlasLoader = new spineLib.AtlasAttachmentLoader(atlas);
     let skeletonData;
     if (isBinary) {
       const binary = new spineLib.SkeletonBinary(atlasLoader);
-      skeletonData = binary.readSkeletonData(this.assetManager.require(entryUrl));
+      skeletonData = binary.readSkeletonData(getAsset(entryUrl));
     } else {
       const json = new spineLib.SkeletonJson(atlasLoader);
-      skeletonData = json.readSkeletonData(this.assetManager.require(entryUrl));
+      skeletonData = json.readSkeletonData(getAsset(entryUrl));
     }
 
     const skeleton = new spineLib.Skeleton(skeletonData);
@@ -185,6 +228,61 @@ class SpineEngine {
     this._startLoop();
 
     return this.getInspectorData();
+  }
+
+  /**
+   * Fix UV distortion when a mobile/Unity texture PNG was downscaled relative to the
+   * `size:` declared in the `.atlas` file (e.g. atlas declares 4096x2048 while PNG is 2048x1024),
+   * and also fix `u2`/`v2` for 270-degree rotated regions in Spine 4.1.
+   */
+  _normalizeAtlasPages(atlas) {
+    if (!atlas || !Array.isArray(atlas.pages) || !Array.isArray(atlas.regions)) return;
+    for (const page of atlas.pages) {
+      const img = page.texture && typeof page.texture.getImage === 'function' ? page.texture.getImage() : null;
+      if (!img || !img.width || !img.height || !page.width || !page.height) continue;
+
+      const sx = img.width / page.width;
+      const sy = img.height / page.height;
+      const needsRescale = Math.abs(sx - 1) > 0.001 || Math.abs(sy - 1) > 0.001;
+
+      if (needsRescale) {
+        page.width = img.width;
+        page.height = img.height;
+      }
+
+      for (const region of atlas.regions) {
+        if (region.page !== page) continue;
+        const deg = typeof region.degrees === 'number' ? region.degrees : (region.rotate ? 90 : 0);
+        const rotated = deg === 90 || deg === 270;
+
+        if (needsRescale) {
+          region.x *= sx;
+          region.y *= sy;
+          if (rotated) {
+            region.width *= sy;
+            region.originalWidth *= sy;
+            region.offsetX *= sy;
+            region.height *= sx;
+            region.originalHeight *= sx;
+            region.offsetY *= sx;
+          } else {
+            region.width *= sx;
+            region.originalWidth *= sx;
+            region.offsetX *= sx;
+            region.height *= sy;
+            region.originalHeight *= sy;
+            region.offsetY *= sy;
+          }
+        }
+
+        if (needsRescale || deg === 270) {
+          region.u = region.x / page.width;
+          region.v = region.y / page.height;
+          region.u2 = (region.x + (rotated ? region.height : region.width)) / page.width;
+          region.v2 = (region.y + (rotated ? region.width : region.height)) / page.height;
+        }
+      }
+    }
   }
 
   unload() {

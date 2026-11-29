@@ -120,6 +120,16 @@ async function main() {
     ['spineboy-pro.json', 'spineboy-pma.atlas', 'spineboy-pma.png']
   );
 
+  // 4. Spine 3.8: raptor-pro
+  await fetchSpineModel(
+    'Raptor38',
+    [
+      'https://cdn.jsdelivr.net/gh/EsotericSoftware/spine-runtimes@3.8/examples/raptor/export',
+      'https://raw.githubusercontent.com/EsotericSoftware/spine-runtimes/3.8/examples/raptor/export',
+    ],
+    ['raptor-pro.json', 'raptor-pma.atlas', 'raptor-pma.png']
+  );
+
   console.log('All sample models ready!');
 }
 

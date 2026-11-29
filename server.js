@@ -13,6 +13,15 @@ const {
   buildZipBufferFromFiles,
   buildAllAssetsZip,
 } = require('./lib/unityfs/assembler');
+const {
+  maskToken,
+  parseRepoInput,
+  scanGitHubRepo,
+  fetchGitHubFileCached,
+  getCacheStats,
+  clearCache,
+  isGitHubModelCached,
+} = require('./lib/github');
 
 function createApp(options = {}) {
   const ROOT_DIR = options.rootDir || __dirname;
@@ -21,9 +30,11 @@ function createApp(options = {}) {
   const SAMPLES_DIR = options.samplesDir || path.join(MODELS_DIR, 'samples');
   const UPLOADS_DIR = options.uploadsDir || path.join(MODELS_DIR, 'uploads');
   const DATA_DIR = options.dataDir || path.join(ROOT_DIR, 'data');
+  const GH_CACHE_DIR = path.join(DATA_DIR, 'github-cache');
+  const THUMBS_DIR = path.join(DATA_DIR, 'thumbnails');
   const STATE_FILE = path.join(DATA_DIR, 'state.json');
 
-  for (const dir of [UPLOADS_DIR, DATA_DIR]) {
+  for (const dir of [UPLOADS_DIR, DATA_DIR, GH_CACHE_DIR, THUMBS_DIR]) {
     fs.mkdirSync(dir, { recursive: true });
   }
   if (!options.samplesDir && fs.existsSync(MODELS_DIR)) {
@@ -41,12 +52,14 @@ function createApp(options = {}) {
         return {
           favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
           customDirs: Array.isArray(parsed.customDirs) ? parsed.customDirs : [],
+          githubRepos: Array.isArray(parsed.githubRepos) ? parsed.githubRepos : [],
+          githubModels: parsed.githubModels && typeof parsed.githubModels === 'object' ? parsed.githubModels : {},
         };
       }
     } catch {
       // ignore
     }
-    return { favorites: [], customDirs: [] };
+    return { favorites: [], customDirs: [], githubRepos: [], githubModels: {} };
   }
 
   function saveState(state) {
@@ -55,8 +68,67 @@ function createApp(options = {}) {
   }
 
   let appState = loadState();
+  let localModelCache = [];
   let modelCache = [];
   let rootMap = new Map();
+
+  function rebuildCombinedModels() {
+    const ghList = [];
+    for (const r of appState.githubRepos) {
+      const list = appState.githubModels[r.id];
+      if (Array.isArray(list)) ghList.push(...list);
+    }
+    modelCache = [...localModelCache, ...ghList];
+    return modelCache;
+  }
+
+  function sanitizeGitHubRepoForClient(r) {
+    return {
+      id: r.id,
+      owner: r.owner,
+      repo: r.repo,
+      branch: r.branch,
+      subPath: r.subPath || '',
+      label: r.label || `${r.owner}/${r.repo}`,
+      hasToken: Boolean(r.token),
+      tokenPreview: maskToken(r.token),
+      isPrivate: Boolean(r.isPrivate),
+      lastScannedAt: r.lastScannedAt || null,
+      modelCount: Array.isArray(appState.githubModels[r.id]) ? appState.githubModels[r.id].length : 0,
+    };
+  }
+
+  function safeThumbId(id) {
+    return String(id || '').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64);
+  }
+
+  function findThumbUrl(modelId) {
+    const sid = safeThumbId(modelId);
+    if (!sid) return null;
+    for (const ext of ['webp', 'png', 'jpg']) {
+      const p = path.join(THUMBS_DIR, `${sid}.${ext}`);
+      if (fs.existsSync(p)) {
+        try {
+          const mtime = Math.floor(fs.statSync(p).mtimeMs);
+          return `/thumbnails/${encodeURIComponent(`${sid}.${ext}`)}?v=${mtime}`;
+        } catch {
+          return `/thumbnails/${encodeURIComponent(`${sid}.${ext}`)}`;
+        }
+      }
+    }
+    return null;
+  }
+
+  function listPublicModels() {
+    return modelCache.map((m) => {
+      const base = m.filesManifest ? (({ filesManifest, ...rest }) => rest)(m) : { ...m };
+      if (base.source === 'github') {
+        base.cached = isGitHubModelCached(m, GH_CACHE_DIR);
+      }
+      base.thumbUrl = findThumbUrl(base.id);
+      return base;
+    });
+  }
 
   function buildRoots() {
     const roots = [];
@@ -102,8 +174,8 @@ function createApp(options = {}) {
       const items = scanDirectoryRoot(r.key, r.dir, r.label);
       discovered.push(...items);
     }
-    modelCache = discovered;
-    return discovered;
+    localModelCache = discovered;
+    return rebuildCombinedModels();
   }
 
   rescanAllModels();
@@ -127,6 +199,47 @@ function createApp(options = {}) {
       return next();
     });
   }
+
+  // Serve rendered model thumbnails safely
+  app.get('/thumbnails/:fileName', (req, res) => {
+    const raw = path.basename(req.params.fileName || '');
+    if (!/^[A-Za-z0-9_-]+\.(webp|png|jpg)$/.test(raw)) {
+      return res.status(400).json({ error: 'Invalid thumbnail name' });
+    }
+    const absTarget = path.resolve(THUMBS_DIR, raw);
+    if (!absTarget.startsWith(path.resolve(THUMBS_DIR) + path.sep) || !fs.existsSync(absTarget)) {
+      return res.status(404).json({ error: 'Thumbnail not found' });
+    }
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    return res.sendFile(absTarget);
+  });
+
+  // Save rendered model thumbnail (128x128 WebP/PNG data URL)
+  app.post('/api/models/:id/thumbnail', (req, res) => {
+    try {
+      const sid = safeThumbId(req.params.id);
+      const dataUrl = req.body && typeof req.body.dataUrl === 'string' ? req.body.dataUrl : '';
+      const match = dataUrl.match(/^data:image\/(webp|png|jpeg);base64,([A-Za-z0-9+/=]+)$/);
+      if (!sid || !match) {
+        return res.status(400).json({ error: '无效的缩略图数据' });
+      }
+      const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
+      const buf = Buffer.from(match[2], 'base64');
+      if (buf.length === 0 || buf.length > 512 * 1024) {
+        return res.status(400).json({ error: '缩略图体积超出限制' });
+      }
+      // Remove any previous extension variant
+      for (const oldExt of ['webp', 'png', 'jpg']) {
+        const oldPath = path.join(THUMBS_DIR, `${sid}.${oldExt}`);
+        if (fs.existsSync(oldPath)) fs.rmSync(oldPath, { force: true });
+      }
+      const dest = path.join(THUMBS_DIR, `${sid}.${ext}`);
+      fs.writeFileSync(dest, buf);
+      return res.json({ ok: true, thumbUrl: findThumbUrl(req.params.id) });
+    } catch (err) {
+      return res.status(500).json({ error: err.message || '保存缩略图失败' });
+    }
+  });
 
   // Serve local model assets safely
   app.get('/assets/:rootKey/*', (req, res) => {
@@ -182,23 +295,98 @@ function createApp(options = {}) {
     }
   });
 
+  // Authenticated GitHub Raw Proxy with Local Disk Cache
+  app.get('/gh-raw/:repoId/*', async (req, res) => {
+    const repoConfig = appState.githubRepos.find((r) => r.id === req.params.repoId);
+    if (!repoConfig) return res.status(404).json({ error: 'GitHub 仓库配置不存在' });
+
+    const relPath = req.params[0] || '';
+    const bypassCache = req.query.nocache === '1';
+    try {
+      const { filePath, fromCache } = await fetchGitHubFileCached(repoConfig, relPath, GH_CACHE_DIR, bypassCache);
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('X-AssetViewer-Cache', fromCache ? 'HIT' : 'MISS');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      if (filePath.endsWith('.moc3') || filePath.endsWith('.moc') || filePath.endsWith('.skel')) {
+        res.type('application/octet-stream');
+      } else if (filePath.endsWith('.atlas') || filePath.endsWith('.atlas.txt')) {
+        res.type('text/plain; charset=utf-8');
+      }
+      return res.sendFile(filePath);
+    } catch (err) {
+      return res.status(502).json({ error: err.message || 'GitHub 文件代理失败' });
+    }
+  });
+
+  // Parallel prefetch all files of a GitHub model into local disk cache with NDJSON progress streaming
+  app.post('/api/models/:id/prefetch', async (req, res) => {
+    const model = modelCache.find((m) => m.id === req.params.id);
+    if (!model || model.source !== 'github') {
+      return res.json({ ok: true, skipped: true });
+    }
+    const repoConfig = appState.githubRepos.find((r) => r.id === model.githubRepoId);
+    if (!repoConfig) return res.status(404).json({ error: 'GitHub 仓库配置不存在' });
+
+    const dirPrefix = model.relDir && model.relDir !== repoConfig.repo ? `${model.relDir}/` : '';
+    const candidateFiles = Array.isArray(model.filesManifest)
+      ? model.filesManifest
+          .filter((f) => /\.(skel|atlas|txt|json|png|jpg|jpeg|webp|moc3|moc)$/i.test(f.name))
+          .slice(0, 32)
+          .map((f) => `${dirPrefix}${f.relPath}`)
+      : [model.relPath].filter(Boolean);
+
+    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+
+    let done = 0;
+    let cacheHits = 0;
+    const total = candidateFiles.length;
+    res.write(`${JSON.stringify({ type: 'start', done, total })}\n`);
+
+    const queue = [...candidateFiles];
+    const concurrency = Math.min(6, queue.length);
+    const workers = Array.from({ length: concurrency }, async () => {
+      while (queue.length > 0) {
+        const rel = queue.shift();
+        try {
+          const { fromCache } = await fetchGitHubFileCached(repoConfig, rel, GH_CACHE_DIR, false);
+          if (fromCache) cacheHits += 1;
+        } catch {
+          // non-fatal during prefetch; actual engine load will report if required file failed
+        } finally {
+          done += 1;
+          res.write(`${JSON.stringify({ type: 'progress', done, total, file: rel.split('/').pop(), cacheHits })}\n`);
+        }
+      }
+    });
+
+    await Promise.all(workers);
+    res.write(`${JSON.stringify({ type: 'done', done, total, cacheHits })}\n`);
+    return res.end();
+  });
+
   // API: List all scanned models + state
   app.get('/api/models', (req, res) => {
+    const models = listPublicModels();
     res.json({
-      models: modelCache,
+      models,
       favorites: appState.favorites,
       customDirs: appState.customDirs,
+      githubRepos: appState.githubRepos.map(sanitizeGitHubRepoForClient),
+      githubCache: getCacheStats(GH_CACHE_DIR),
       stats: {
-        total: modelCache.length,
-        live2d: modelCache.filter((m) => m.engine === 'live2d').length,
-        spine: modelCache.filter((m) => m.engine === 'spine').length,
+        total: models.length,
+        live2d: models.filter((m) => m.engine === 'live2d').length,
+        spine: models.filter((m) => m.engine === 'spine').length,
+        github: models.filter((m) => m.source === 'github').length,
       },
     });
   });
 
   // API: Rescan local directories
   app.post('/api/rescan', (req, res) => {
-    const models = rescanAllModels();
+    rescanAllModels();
+    const models = listPublicModels();
     res.json({
       ok: true,
       models,
@@ -210,14 +398,134 @@ function createApp(options = {}) {
     });
   });
 
-  // API: Model files inspector
+  // API: Model files inspector (supports both local and GitHub models)
   app.get('/api/models/:id/files', (req, res) => {
     const model = modelCache.find((m) => m.id === req.params.id);
     if (!model) return res.status(404).json({ error: 'Model not found' });
+    if (model.source === 'github' && Array.isArray(model.filesManifest)) {
+      return res.json({ modelId: model.id, relDir: model.relDir, files: model.filesManifest });
+    }
     const root = rootMap.get(model.rootKey);
     if (!root) return res.status(404).json({ error: 'Root not found' });
     const files = listModelFiles(root.dir, model.rootKey, model.relDir);
-    res.json({ modelId: model.id, relDir: model.relDir, files });
+    return res.json({ modelId: model.id, relDir: model.relDir, files });
+  });
+
+  // --- GitHub Private Repo Credentials & Cache APIs ---
+  app.get('/api/github/repos', (req, res) => {
+    res.json({
+      ok: true,
+      repos: appState.githubRepos.map(sanitizeGitHubRepoForClient),
+      cache: getCacheStats(GH_CACHE_DIR),
+    });
+  });
+
+  app.post('/api/github/repos', async (req, res) => {
+    try {
+      const { repo: rawRepo, branch: rawBranch, subPath: rawSubPath, token: rawToken, label: rawLabel } = req.body || {};
+      const parsed = parseRepoInput(rawRepo, rawBranch, rawSubPath);
+      const token = String(rawToken || '').trim();
+
+      // Reuse existing entry if same owner/repo/subPath
+      let entry = appState.githubRepos.find(
+        (r) =>
+          r.owner.toLowerCase() === parsed.owner.toLowerCase() &&
+          r.repo.toLowerCase() === parsed.repo.toLowerCase() &&
+          (r.subPath || '') === (parsed.subPath || '')
+      );
+
+      const isNew = !entry;
+      const effectiveToken = token || (entry ? entry.token : '');
+      const candidate = {
+        id: entry ? entry.id : `gh_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        owner: parsed.owner,
+        repo: parsed.repo,
+        branch: parsed.branch || (entry ? entry.branch : ''),
+        subPath: parsed.subPath || '',
+        token: effectiveToken,
+        label: String(rawLabel || '').trim() || `${parsed.owner}/${parsed.repo}`,
+        isPrivate: false,
+        lastScannedAt: null,
+      };
+
+      const scanResult = await scanGitHubRepo(candidate);
+      candidate.branch = scanResult.resolvedBranch;
+      candidate.isPrivate = scanResult.isPrivate;
+      candidate.lastScannedAt = new Date().toISOString();
+
+      if (isNew) {
+        appState.githubRepos.push(candidate);
+      } else {
+        Object.assign(entry, candidate);
+      }
+      appState.githubModels[candidate.id] = scanResult.models;
+      saveState(appState);
+      rebuildCombinedModels();
+
+      return res.json({
+        ok: true,
+        repo: sanitizeGitHubRepoForClient(candidate),
+        discoveredCount: scanResult.models.length,
+        repos: appState.githubRepos.map(sanitizeGitHubRepoForClient),
+        cache: getCacheStats(GH_CACHE_DIR),
+        models: listPublicModels(),
+      });
+    } catch (err) {
+      return res.status(400).json({ error: err.message || '连接或扫描 GitHub 仓库失败' });
+    }
+  });
+
+  app.post('/api/github/repos/:id/scan', async (req, res) => {
+    try {
+      const entry = appState.githubRepos.find((r) => r.id === req.params.id);
+      if (!entry) return res.status(404).json({ error: '未找到该 GitHub 仓库配置' });
+
+      if (req.body && typeof req.body.token === 'string' && req.body.token.trim()) {
+        entry.token = req.body.token.trim();
+      }
+      const scanResult = await scanGitHubRepo(entry);
+      entry.branch = scanResult.resolvedBranch;
+      entry.isPrivate = scanResult.isPrivate;
+      entry.lastScannedAt = new Date().toISOString();
+      appState.githubModels[entry.id] = scanResult.models;
+      saveState(appState);
+      rebuildCombinedModels();
+
+      return res.json({
+        ok: true,
+        repo: sanitizeGitHubRepoForClient(entry),
+        discoveredCount: scanResult.models.length,
+        repos: appState.githubRepos.map(sanitizeGitHubRepoForClient),
+        cache: getCacheStats(GH_CACHE_DIR),
+        models: listPublicModels(),
+      });
+    } catch (err) {
+      return res.status(400).json({ error: err.message || '重新扫描 GitHub 仓库失败' });
+    }
+  });
+
+  app.delete('/api/github/repos/:id', (req, res) => {
+    const id = req.params.id;
+    appState.githubRepos = appState.githubRepos.filter((r) => r.id !== id);
+    delete appState.githubModels[id];
+    clearCache(GH_CACHE_DIR, id);
+    saveState(appState);
+    rebuildCombinedModels();
+    res.json({
+      ok: true,
+      repos: appState.githubRepos.map(sanitizeGitHubRepoForClient),
+      cache: getCacheStats(GH_CACHE_DIR),
+      models: listPublicModels(),
+    });
+  });
+
+  app.post('/api/github/cache/clear', (req, res) => {
+    const repoId = req.body && req.body.repoId ? String(req.body.repoId) : null;
+    clearCache(GH_CACHE_DIR, repoId);
+    res.json({
+      ok: true,
+      cache: getCacheStats(GH_CACHE_DIR),
+    });
   });
 
   // API: Delete uploaded model
@@ -236,8 +544,8 @@ function createApp(options = {}) {
     fs.rmSync(targetDir, { recursive: true, force: true });
     appState.favorites = appState.favorites.filter((fid) => fid !== model.id);
     saveState(appState);
-    const models = rescanAllModels();
-    res.json({ ok: true, models });
+    rescanAllModels();
+    res.json({ ok: true, models: listPublicModels() });
   });
 
   // API: Upload files / folder / ZIP into local library
@@ -318,9 +626,10 @@ function createApp(options = {}) {
         });
       }
 
-      const models = rescanAllModels();
-      const added = models.filter((m) => !beforeIds.has(m.id));
-      return res.json({ ok: true, added, models });
+      rescanAllModels();
+      const publicModels = listPublicModels();
+      const added = publicModels.filter((m) => !beforeIds.has(m.id));
+      return res.json({ ok: true, added, models: publicModels });
     } catch (err) {
       return res.status(500).json({ error: err.message || '上传解析失败' });
     }
