@@ -72,7 +72,7 @@ npm start
 
 启动后访问 `http://localhost:3000`。
 
-> 注：`public/vendor/` 目录已在 `.gitignore` 中忽略；如从 Git 仓库全新克隆，除运行 `npm run prepare:vendor` 外，还需将 `live2dcubismcore.min.js`、`live2d.min.js` 及 `spine/spine-webgl-3.8.js`、`spine-webgl-4.0.js`、`spine-webgl-4.1.js` 放入 `public/vendor/` 目录。
+> 注：`public/vendor/` 中已随仓库内置全版本离线运行时（Live2D Cubism Core 2/4/5、`pixi.min.js`、`pixi-live2d-display`、`jszip` 以及 Spine `3.8 / 4.0 / 4.1 / 4.2` WebGL 运行时），在其他设备拉取代码后无需重新下载，直接 `npm install && npm start` 即可运行。
 
 ---
 
