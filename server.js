@@ -620,7 +620,7 @@ function createApp(options = {}) {
     if (!root) return res.status(404).json({ error: 'Root not found' });
     try {
       const otherPaths = localModelCache
-        .filter((item) => item.id !== model.id && item.engine === 'live2d')
+        .filter((item) => item.id !== model.id && item.engine === 'live2d' && rootMap.has(item.rootKey))
         .map((item) => path.join(rootMap.get(item.rootKey).dir, item.relPath));
       const result = cleanLive2DMotionNames(root.dir, model.relPath, otherPaths);
       if (result.renamed) rescanAllModels();
@@ -996,6 +996,19 @@ function createApp(options = {}) {
     }
     if (imported.length) rescanAllModels();
     const remainingIds = localModelCache.filter((model) => importedIds.has(model.id)).map((model) => model.id);
+    const remainingSet = new Set(remainingIds);
+    const deletedImportedIds = new Set([...importedIds].filter((id) => !remainingSet.has(id)));
+    if (deletedImportedIds.size > 0) {
+      const prevFavLen = appState.favorites.length;
+      const prevHiddenLen = Array.isArray(appState.hiddenModels) ? appState.hiddenModels.length : 0;
+      appState.favorites = appState.favorites.filter((fid) => !deletedImportedIds.has(fid));
+      if (Array.isArray(appState.hiddenModels)) {
+        appState.hiddenModels = appState.hiddenModels.filter((hid) => !deletedImportedIds.has(hid));
+      }
+      if (appState.favorites.length !== prevFavLen || (appState.hiddenModels || []).length !== prevHiddenLen) {
+        saveState(appState);
+      }
+    }
     return res.json({
       ok: true,
       count: targets.length + imported.length,

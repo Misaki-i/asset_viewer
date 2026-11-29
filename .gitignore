@@ -8,7 +8,9 @@ dist/
 data/
 models/
 
-# OS & editor files
+# OS, Python & editor files
+__pycache__/
+*.py[cod]
 .DS_Store
 Thumbs.db
 *.log
