@@ -304,6 +304,7 @@
             <input type="color" id="bg-custom-color" value="#454959" class="color-picker" hidden title="选择自定义背景色" />
           </div>
 
+          <button class="tool-btn pma-button" id="stage-pma-button" type="button" aria-pressed="false" hidden>PMA 关</button>
           <button class="tool-btn" id="btn-fullscreen" type="button" title="进入/退出网页全屏">
             <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7V4h3M13 4h3v3M16 13v3h-3M7 16H4v-3"/></svg>
           </button>
@@ -571,7 +572,7 @@
                 <span class="switch-track"></span>
               </label>
               <label class="toggle-row">
-                <span data-i18n="spinePma">Spine 预乘 Alpha (PMA)</span>
+                <span id="spine-pma-label">Spine 默认预乘 Alpha (PMA)</span>
                 <input type="checkbox" id="set-spine-pma" class="switch-input" checked />
                 <span class="switch-track"></span>
               </label>

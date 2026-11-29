@@ -8,6 +8,7 @@ class SpineEngine {
     this.spine = null;
     this.gl = null;
     this.sceneRenderer = null;
+    this.hasPmaBatchShader = false;
     this.assetManager = null;
     this.skeleton = null;
     this.state = null;
@@ -91,12 +92,13 @@ class SpineEngine {
   }
 
   async _detectSpineMinor(modelDesc) {
-    if (!modelDesc.spineVersionAuto && modelDesc.spineMinor) {
-      return modelDesc.spineMinor;
+    const declaredMinor = modelDesc.spineMinor?.match(/^[34]\.\d+/)?.[0];
+    if (!modelDesc.spineVersionAuto && declaredMinor) {
+      return declaredMinor;
     }
     try {
       const res = await fetch(modelDesc.entryUrl);
-      if (!res.ok) return modelDesc.spineMinor || '4.2';
+      if (!res.ok) return declaredMinor || '4.2';
       if (modelDesc.isBinary) {
         const buf = await res.arrayBuffer();
         const bytes = new Uint8Array(buf, 0, Math.min(buf.byteLength, 128));
@@ -112,10 +114,10 @@ class SpineEngine {
     } catch {
       // fallback
     }
-    return modelDesc.spineMinor || '4.2';
+    return declaredMinor || '4.2';
   }
 
-  async load(modelDesc) {
+  async load(modelDesc, onAtlasPma) {
     this.unload();
     this.canvas.hidden = false;
 
@@ -137,6 +139,7 @@ class SpineEngine {
     });
     this.gl = context.gl;
     this.sceneRenderer = new webglNs.SceneRenderer(this.canvas, context);
+    this.hasPmaBatchShader = this._usePmaBatchShader(webglNs, context);
     this.assetManager = new webglNs.AssetManager(context);
 
     this.resize();
@@ -180,9 +183,15 @@ class SpineEngine {
         : this.assetManager.get(url)
     );
 
-    const declaredSizes = await this._readDeclaredAtlasPageSizes(atlasUrl);
+    const pageMetadata = await this._readAtlasPageMetadata(atlasUrl);
     const atlas = getAsset(atlasUrl);
-    this._normalizeAtlasPages(atlas, declaredSizes);
+    this._normalizeAtlasPages(atlas, pageMetadata);
+    onAtlasPma?.(this._detectAtlasPma(atlas, pageMetadata));
+    if (detectedMinor === '3.8') {
+      // The 3.8 atlas parser trims region names, while skeleton attachment paths may retain whitespace.
+      const findRegion = atlas.findRegion.bind(atlas);
+      atlas.findRegion = (name) => findRegion(name) ?? findRegion(name.trim());
+    }
     const atlasLoader = new spineLib.AtlasAttachmentLoader(atlas);
     let skeletonData;
     if (isBinary) {
@@ -234,11 +243,11 @@ class SpineEngine {
   }
 
   /**
-   * Parse declared `size: W, H` per page directly from the raw `.atlas` text.
+   * Read each page's declared size and alpha mode from the raw `.atlas` text.
    * Necessary for Spine 3.8 because `TextureAtlas.load()` overwrites `page.width`/`page.height`
    * with the actual PNG image dimensions before we can compare them.
    */
-  async _readDeclaredAtlasPageSizes(atlasUrl) {
+  async _readAtlasPageMetadata(atlasUrl) {
     const map = new Map();
     try {
       const res = await fetch(atlasUrl);
@@ -253,21 +262,86 @@ class SpineEngine {
           continue;
         }
         if (!currentPage && /\.(png|webp|jpg|jpeg)$/i.test(line)) {
-          currentPage = line;
+          currentPage = {};
+          map.set(line, currentPage);
           continue;
         }
         if (currentPage) {
-          const m = line.match(/^size\s*:\s*(\d+)\s*,\s*(\d+)$/i);
-          if (m) {
-            map.set(currentPage, { width: parseInt(m[1], 10), height: parseInt(m[2], 10) });
-            currentPage = null;
+          const size = line.match(/^size\s*:\s*(\d+)\s*,\s*(\d+)$/i);
+          const pma = line.match(/^pma\s*:\s*(true|false)$/i);
+          if (size) {
+            currentPage.width = Number(size[1]);
+            currentPage.height = Number(size[2]);
           }
+          if (pma) currentPage.pma = pma[1].toLowerCase() === 'true';
+          if (!line.includes(':')) currentPage = null;
         }
       }
     } catch {
       // fallback to runtime page.width/page.height
     }
     return map;
+  }
+
+  _detectAtlasPma(atlas, pageMetadata) {
+    const pages = atlas?.pages || [];
+    const declaredModes = new Set(pages.map((page) => pageMetadata.get(page.name)?.pma));
+    declaredModes.delete(undefined);
+    if (declaredModes.size === 1) return declaredModes.values().next().value;
+    if (declaredModes.size > 1) return null;
+
+    let translucent = 0;
+    let brighterThanAlpha = 0;
+    for (const page of pages) {
+      const sample = this._sampleAtlasAlpha(page.texture?.getImage?.());
+      if (!sample) continue;
+      translucent += sample.translucent;
+      brighterThanAlpha += sample.brighterThanAlpha;
+    }
+    // Premultiplied color channels cannot exceed alpha in a straight read of the source bytes.
+    // Pool the evidence across pages so darker pages do not veto a clear straight-alpha signal.
+    return brighterThanAlpha >= 24 && brighterThanAlpha / translucent >= 0.25 ? false : null;
+  }
+
+  _sampleAtlasAlpha(image) {
+    if (!image?.width || !image?.height) return null;
+    try {
+      const sample = document.createElement('canvas');
+      sample.width = Math.min(image.width, 256);
+      sample.height = Math.min(image.height, 256);
+      const ctx = sample.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return null;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(image, 0, 0, sample.width, sample.height);
+      const { data } = ctx.getImageData(0, 0, sample.width, sample.height);
+      let translucent = 0;
+      let brighterThanAlpha = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const alpha = data[i + 3];
+        if (alpha < 16 || alpha > 235) continue;
+        translucent++;
+        if (Math.max(data[i], data[i + 1], data[i + 2]) > alpha + 32) brighterThanAlpha++;
+      }
+      return { translucent, brighterThanAlpha };
+    } catch {
+      return null;
+    }
+  }
+
+  _usePmaBatchShader(webglNs, context) {
+    const shader = this.sceneRenderer.batcherShader;
+    const fragment = shader?.getFragmentSource?.();
+    const sampler = 'uniform sampler2D u_texture;';
+    const sample = 'vec4 texColor = texture2D(u_texture, v_texCoords);';
+    if (!fragment?.includes(sampler) || !fragment.includes(sample)) return false;
+
+    // Multiply and screen require premultiplied RGB even for straight-alpha textures.
+    const pmaFragment = fragment
+      .replace(sampler, `${sampler}\nuniform bool u_straightAlpha;`)
+      .replace(sample, `${sample}\nif (u_straightAlpha) texColor.rgb *= texColor.a;`);
+    this.sceneRenderer.batcherShader = new webglNs.Shader(context, shader.getVertexShaderSource(), pmaFragment);
+    shader.dispose();
+    return true;
   }
 
   /**
@@ -341,6 +415,7 @@ class SpineEngine {
       try { this.sceneRenderer.dispose(); } catch { /* ignore */ }
       this.sceneRenderer = null;
     }
+    this.hasPmaBatchShader = false;
     this.skeleton = null;
     this.state = null;
     this.activeAnimation = null;
@@ -484,9 +559,13 @@ class SpineEngine {
       this.gl.clear(this.gl.COLOR_BUFFER_BIT);
 
       this.sceneRenderer.begin();
-      this.sceneRenderer.drawSkeleton(this.skeleton, this.options.pma);
+      if (this.hasPmaBatchShader) {
+        this.sceneRenderer.batcherShader.setUniformi('u_straightAlpha', this.options.pma ? 0 : 1);
+      }
+      const renderPma = this.hasPmaBatchShader || this.options.pma;
+      this.sceneRenderer.drawSkeleton(this.skeleton, renderPma);
       if (this.options.showDebug) {
-        this.sceneRenderer.drawSkeletonDebug(this.skeleton, this.options.pma);
+        this.sceneRenderer.drawSkeletonDebug(this.skeleton, renderPma);
       }
       this.sceneRenderer.end();
 

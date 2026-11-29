@@ -1806,6 +1806,19 @@ body.web-fullscreen .stage-card {
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
+.tool-btn.pma-button {
+  width: auto;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tool-btn.pma-button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
 .tool-btn:hover {
   background: var(--surface-hover);
   color: var(--text);

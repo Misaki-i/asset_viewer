@@ -17,6 +17,7 @@
     modelDrag: true,
     showHitboxes: false,
     spinePma: true,
+    spinePmaByModel: {},
     maxZoomPct: 1000,
     zoomSpeed: 4,
     libraryView: 'flat', // 'flat' | 'tree'
@@ -47,6 +48,7 @@
     ghAssetRev: Date.now().toString(36),
     activeModel: null,
     activeEngine: null, // 'live2d' | 'spine'
+    spineAtlasPma: null,
     inspectorData: null,
     sidebarTab: 'motions',
     quickTab: 'motions',
@@ -181,6 +183,32 @@
     customPicker.value = prefs.customBg;
   }
 
+  function syncSpinePma() {
+    const model = state.activeModel?.engine === 'spine' ? state.activeModel : null;
+    const savedMode = model ? prefs.spinePmaByModel?.[model.id] : null;
+    const pma = typeof savedMode === 'boolean' ? savedMode : (state.spineAtlasPma ?? prefs.spinePma);
+    $('set-spine-pma').checked = pma;
+    $('spine-pma-label').textContent = t(model ? 'spinePmaForModel' : 'spinePma');
+    const button = $('stage-pma-button');
+    button.hidden = !model;
+    button.setAttribute('aria-pressed', String(pma));
+    button.setAttribute('aria-label', t('spinePmaForModel'));
+    button.title = t('spinePmaForModel');
+    button.textContent = t(pma ? 'spinePmaOn' : 'spinePmaOff');
+    spineEngine?.setOptions({ pma });
+  }
+
+  function setSpinePma(pma) {
+    const model = state.activeModel;
+    if (model?.engine === 'spine') {
+      prefs.spinePmaByModel = { ...prefs.spinePmaByModel, [model.id]: pma };
+    } else {
+      prefs.spinePma = pma;
+    }
+    savePrefs();
+    syncSpinePma();
+  }
+
   function applyLayoutAndSettingsUI() {
     document.body.classList.toggle('partitioned', prefs.partitioned);
     $('set-render-scale').value = prefs.renderScale;
@@ -193,7 +221,7 @@
     $('set-blinking').checked = prefs.blinking;
     $('set-model-drag').checked = prefs.modelDrag;
     $('set-hitboxes').checked = prefs.showHitboxes;
-    $('set-spine-pma').checked = prefs.spinePma;
+    syncSpinePma();
     $('set-max-zoom').value = prefs.maxZoomPct;
     $('set-max-zoom-num').value = prefs.maxZoomPct;
     $('set-zoom-speed').value = prefs.zoomSpeed;
@@ -229,7 +257,6 @@
         renderScale: prefs.renderScale,
         modelDrag: prefs.modelDrag,
         showDebug: prefs.showHitboxes,
-        pma: prefs.spinePma,
         maxZoom: (prefs.maxZoomPct || 1000) / 100,
         zoomSpeed: prefs.zoomSpeed || 4,
       });
@@ -1182,6 +1209,8 @@
     spineCanvas.hidden = true;
     state.activeModel = null;
     state.activeEngine = null;
+    state.spineAtlasPma = null;
+    syncSpinePma();
     state.inspectorData = null;
     syncActiveCardCacheBtn();
     $('stage-empty').hidden = false;
@@ -1296,6 +1325,8 @@
 
       state.activeModel = model;
       state.activeEngine = model.engine;
+      state.spineAtlasPma = null;
+      syncSpinePma();
       state.sidebarSearch = '';
       state.quickSearch = '';
       $('sidebar-inspector-search').value = '';
@@ -1345,7 +1376,11 @@
         const loadModelDesc = model.source === 'github'
           ? { ...model, entryUrl: withGhRev(model.entryUrl), atlasUrl: withGhRev(model.atlasUrl) }
           : model;
-        inspectorData = await spineEngine.load(loadModelDesc);
+        inspectorData = await spineEngine.load(loadModelDesc, (pma) => {
+          if (seq !== state.loadSeq || state.activeModel !== model) return;
+          state.spineAtlasPma = pma;
+          syncSpinePma();
+        });
         if (seq !== state.loadSeq) return;
         state.sidebarTab = 'animations';
         state.quickTab = 'animations';
@@ -3114,7 +3149,8 @@
     bindSwitch('set-blinking', 'blinking');
     bindSwitch('set-model-drag', 'modelDrag');
     bindSwitch('set-hitboxes', 'showHitboxes');
-    bindSwitch('set-spine-pma', 'spinePma');
+    $('set-spine-pma').addEventListener('change', (event) => setSpinePma(event.target.checked));
+    $('stage-pma-button').addEventListener('click', () => setSpinePma(!$('set-spine-pma').checked));
 
     // Mount local directory
     $('btn-mount-dir').addEventListener('click', async () => {

@@ -56,6 +56,8 @@
 
 ## 快速启动
 
+安装依赖需要 Node.js 22.12.0 或更高版本。macOS 桌面版需要 macOS 13 或更高版本。
+
 ```bash
 npm install
 
