@@ -27,6 +27,8 @@ class SpineEngine {
       modelDrag: true,
       showDebug: false,
       pma: true,
+      maxZoom: 10,
+      zoomSpeed: 4,
     };
 
     this.rafId = null;
@@ -178,8 +180,9 @@ class SpineEngine {
         : this.assetManager.get(url)
     );
 
+    const declaredSizes = await this._readDeclaredAtlasPageSizes(atlasUrl);
     const atlas = getAsset(atlasUrl);
-    this._normalizeAtlasPages(atlas);
+    this._normalizeAtlasPages(atlas, declaredSizes);
     const atlasLoader = new spineLib.AtlasAttachmentLoader(atlas);
     let skeletonData;
     if (isBinary) {
@@ -231,18 +234,58 @@ class SpineEngine {
   }
 
   /**
+   * Parse declared `size: W, H` per page directly from the raw `.atlas` text.
+   * Necessary for Spine 3.8 because `TextureAtlas.load()` overwrites `page.width`/`page.height`
+   * with the actual PNG image dimensions before we can compare them.
+   */
+  async _readDeclaredAtlasPageSizes(atlasUrl) {
+    const map = new Map();
+    try {
+      const res = await fetch(atlasUrl);
+      if (!res.ok) return map;
+      const text = await res.text();
+      const lines = text.split(/\r?\n/);
+      let currentPage = null;
+      for (const raw of lines) {
+        const line = raw.trim();
+        if (!line) {
+          currentPage = null;
+          continue;
+        }
+        if (!currentPage && /\.(png|webp|jpg|jpeg)$/i.test(line)) {
+          currentPage = line;
+          continue;
+        }
+        if (currentPage) {
+          const m = line.match(/^size\s*:\s*(\d+)\s*,\s*(\d+)$/i);
+          if (m) {
+            map.set(currentPage, { width: parseInt(m[1], 10), height: parseInt(m[2], 10) });
+            currentPage = null;
+          }
+        }
+      }
+    } catch {
+      // fallback to runtime page.width/page.height
+    }
+    return map;
+  }
+
+  /**
    * Fix UV distortion when a mobile/Unity texture PNG was downscaled relative to the
    * `size:` declared in the `.atlas` file (e.g. atlas declares 4096x2048 while PNG is 2048x1024),
-   * and also fix `u2`/`v2` for 270-degree rotated regions in Spine 4.1.
+   * and also fix `u2`/`v2` for 270-degree rotated regions in Spine 3.8 / 4.1.
    */
-  _normalizeAtlasPages(atlas) {
+  _normalizeAtlasPages(atlas, declaredSizes = null) {
     if (!atlas || !Array.isArray(atlas.pages) || !Array.isArray(atlas.regions)) return;
     for (const page of atlas.pages) {
       const img = page.texture && typeof page.texture.getImage === 'function' ? page.texture.getImage() : null;
-      if (!img || !img.width || !img.height || !page.width || !page.height) continue;
+      const declared = declaredSizes && declaredSizes.get(page.name);
+      const origW = (declared && declared.width) || page.width;
+      const origH = (declared && declared.height) || page.height;
+      if (!img || !img.width || !img.height || !origW || !origH) continue;
 
-      const sx = img.width / page.width;
-      const sy = img.height / page.height;
+      const sx = img.width / origW;
+      const sy = img.height / origH;
       const needsRescale = Math.abs(sx - 1) > 0.001 || Math.abs(sy - 1) > 0.001;
 
       if (needsRescale) {
@@ -476,8 +519,19 @@ class SpineEngine {
     this.canvas.addEventListener('wheel', (e) => {
       if (!this.skeleton) return;
       e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
-      this.zoom = Math.min(6, Math.max(0.2, this.zoom * factor));
+      const rect = this.canvas.getBoundingClientRect();
+      const cx = e.clientX - rect.left - rect.width / 2;
+      const cy = e.clientY - rect.top - rect.height / 2;
+      const speedPct = Math.min(20, Math.max(1, Number(this.options.zoomSpeed) || 4));
+      const maxZoom = Math.min(20, Math.max(2, Number(this.options.maxZoom) || 10));
+      const intensity = Math.min(1, Math.max(0.35, Math.abs(e.deltaY) / 50));
+      const step = 1 + (speedPct / 100) * intensity;
+      const factor = e.deltaY < 0 ? step : 1 / step;
+      const nextZoom = Math.min(maxZoom, Math.max(0.15, this.zoom * factor));
+      const ratio = nextZoom / this.zoom;
+      this.offsetX = cx - (cx - this.offsetX) * ratio;
+      this.offsetY = cy - (cy - this.offsetY) * ratio;
+      this.zoom = nextZoom;
       if (this.callbacks.onZoomChange) {
         this.callbacks.onZoomChange(this.zoom);
       }

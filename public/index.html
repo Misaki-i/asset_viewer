@@ -168,7 +168,7 @@
           <div class="library-view-bar">
             <div class="segmented-control" id="library-view-switch">
               <button class="seg-btn active" data-view="flat" type="button" data-i18n="viewFlat">列表</button>
-              <button class="seg-btn" data-view="tree" type="button" data-i18n="viewTree">按文件夹</button>
+              <button class="seg-btn" data-view="tree" type="button" data-i18n="viewTree">文件夹</button>
             </div>
             <div class="library-tree-actions" id="library-tree-actions" hidden>
               <button class="text-btn" id="btn-tree-expand-all" type="button" data-i18n="expandAll">展开</button>
@@ -372,8 +372,19 @@
 
         <!-- Loading Spinner Overlay -->
         <div class="stage-loading" id="stage-loading" hidden>
-          <div class="spinner"></div>
-          <span id="stage-loading-text">正在加载模型...</span>
+          <div class="stage-loading-card">
+            <div class="spinner"></div>
+            <span class="stage-loading-text" id="stage-loading-text">正在加载模型...</span>
+            <div class="stage-progress-wrap" id="stage-progress-wrap" hidden>
+              <div class="stage-progress-track">
+                <div class="stage-progress-bar" id="stage-progress-bar"></div>
+              </div>
+              <div class="stage-progress-meta">
+                <span class="stage-progress-detail" id="stage-progress-detail"></span>
+                <span class="stage-progress-pct" id="stage-progress-pct">0%</span>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- Global Drag Overlay -->
@@ -441,6 +452,9 @@
           <div class="active-name" id="active-model-name">-</div>
           <div class="active-sub" id="active-model-sub">-</div>
         </div>
+        <button class="collapse-btn active-cache-clear-btn" id="btn-clear-active-cache" type="button" title="清除当前模型的本地缓存" hidden>
+          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h11M8 6V4.5A1 1 0 019 3.5h2a1 1 0 011 1V6M6 6l.7 9.2a1.3 1.3 0 001.3 1.3h4a1.3 1.3 0 001.3-1.3L14 6"/></svg>
+        </button>
         <button class="collapse-btn" id="btn-toggle-inspector" type="button" title="展开/收起右侧检视面板">
           <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6l4 4-4 4"/></svg>
         </button>
@@ -559,6 +573,26 @@
                 <span class="switch-track"></span>
               </label>
             </div>
+
+            <div class="setting-group">
+              <div class="setting-group-title" data-i18n="zoomGroupTitle">画布缩放</div>
+              <div class="setting-row-stack">
+                <div class="setting-label" data-i18n="maxZoomLabel">最大放大系数 (%)</div>
+                <div class="slider-control-row">
+                  <input type="range" id="set-max-zoom" min="200" max="2000" step="100" value="1000" class="range-slider" />
+                  <input type="number" id="set-max-zoom-num" min="200" max="2000" step="100" value="1000" class="num-input" />
+                  <button class="icon-btn-sm" id="btn-reset-max-zoom" type="button" title="重置为 1000%">↺</button>
+                </div>
+              </div>
+              <div class="setting-row-stack" style="margin-bottom:0;">
+                <div class="setting-label" data-i18n="zoomSpeedLabel">滚轮缩放速度 (%)</div>
+                <div class="slider-control-row">
+                  <input type="range" id="set-zoom-speed" min="1" max="20" step="1" value="4" class="range-slider" />
+                  <input type="number" id="set-zoom-speed-num" min="1" max="20" step="1" value="4" class="num-input" />
+                  <button class="icon-btn-sm" id="btn-reset-zoom-speed" type="button" title="重置为 4%">↺</button>
+                </div>
+              </div>
+            </div>
           </div>
 
           <!-- Tab 3: Local Directories -->
@@ -634,6 +668,23 @@
         <button class="modal-close-btn" id="btn-close-file-preview" type="button">×</button>
       </div>
       <div class="file-preview-body" id="file-preview-body"></div>
+    </div>
+  </div>
+
+  <!-- Confirm Dialog Modal -->
+  <div class="modal-backdrop" id="confirm-modal" hidden>
+    <div class="modal-card confirm-modal-card" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+      <div class="modal-header">
+        <h3 id="confirm-modal-title">确认操作</h3>
+        <button class="modal-close-btn" id="btn-close-confirm" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="confirm-modal-body">
+        <p class="confirm-modal-msg" id="confirm-modal-msg"></p>
+      </div>
+      <div class="confirm-modal-footer">
+        <button class="btn btn-outline" id="btn-confirm-cancel" type="button">取消</button>
+        <button class="btn btn-danger" id="btn-confirm-ok" type="button">确认清除</button>
+      </div>
     </div>
   </div>
 

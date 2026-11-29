@@ -274,8 +274,8 @@ body.web-fullscreen .stage-card {
 
 /* UnityFS AssetsStudio Styles */
 .btn-mini-outline {
-  height: 24px;
-  padding: 0 9px;
+  height: 26px;
+  padding: 0 8px;
   border-radius: 7px;
   border: 1px solid var(--border);
   background: var(--surface);
@@ -283,6 +283,8 @@ body.web-fullscreen .stage-card {
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn-mini-outline:hover {
@@ -685,6 +687,8 @@ body.web-fullscreen .stage-card {
   font-weight: 600;
   cursor: pointer;
   padding: 2px 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .text-btn:hover {
@@ -847,7 +851,8 @@ body.web-fullscreen .stage-card {
 .library-view-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
+  flex-wrap: nowrap;
 }
 
 .segmented-control {
@@ -856,11 +861,12 @@ body.web-fullscreen .stage-card {
   border-radius: 9px;
   background: var(--surface-subtle);
   border: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .seg-btn {
   height: 24px;
-  padding: 0 10px;
+  padding: 0 8px;
   border-radius: 7px;
   border: none;
   background: transparent;
@@ -868,6 +874,8 @@ body.web-fullscreen .stage-card {
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .seg-btn.active {
@@ -879,7 +887,8 @@ body.web-fullscreen .stage-card {
 .library-tree-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .folder-group {
@@ -890,9 +899,9 @@ body.web-fullscreen .stage-card {
 .folder-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: 9px;
+  gap: 5px;
+  padding: 5px 6px;
+  border-radius: 8px;
   cursor: pointer;
   color: var(--text);
   font-size: 12.5px;
@@ -906,7 +915,7 @@ body.web-fullscreen .stage-card {
 }
 
 .folder-chevron {
-  width: 14px;
+  width: 12px;
   text-align: center;
   color: var(--text-muted);
   font-size: 10px;
@@ -937,14 +946,14 @@ body.web-fullscreen .stage-card {
 }
 
 .folder-children {
-  padding-left: 12px;
-  margin-left: 10px;
+  padding-left: 8px;
+  margin-left: 7px;
   border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   margin-top: 2px;
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }
 
 .folder-model-row {
@@ -1073,31 +1082,62 @@ body.web-fullscreen .stage-card {
   color: var(--text-secondary);
 }
 
-.row-delete-btn {
+.row-delete-btn,
+.row-clear-cache-btn {
   opacity: 0;
   border: none;
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  padding: 4px;
+  padding: 3px 4px;
   border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
   transition: opacity 0.12s ease, color 0.12s ease, background 0.12s ease;
 }
 
-.model-row-card:hover .row-delete-btn {
+.model-row-card:hover .row-delete-btn,
+.model-row-card:hover .row-clear-cache-btn,
+.folder-model-row:hover .row-clear-cache-btn {
   opacity: 1;
 }
 
-.row-delete-btn:hover {
+.model-row-card.active .row-clear-cache-btn,
+.folder-model-row.active .row-clear-cache-btn {
+  opacity: 0.72;
+}
+
+.model-row-card.active .row-clear-cache-btn:hover,
+.folder-model-row.active .row-clear-cache-btn:hover,
+.row-delete-btn:hover,
+.row-clear-cache-btn:hover,
+.active-cache-clear-btn:hover {
+  opacity: 1;
   color: var(--danger);
-  background: rgba(239, 68, 68, 0.1);
+  background: rgba(239, 68, 68, 0.12);
 }
 
 /* Library Controls */
+#view-library {
+  overflow: hidden;
+}
+
 .library-controls {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  flex-shrink: 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+#library-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
 }
 
 .search-box {
@@ -1917,10 +1957,76 @@ body.web-fullscreen .stage-card {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 12px;
   color: #fff;
   font-size: 13.5px;
   font-weight: 600;
+}
+
+.stage-loading-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 11px;
+  padding: 20px 26px;
+  border-radius: 16px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.32);
+  min-width: 260px;
+  max-width: min(400px, 84%);
+}
+
+.stage-loading-text {
+  text-align: center;
+  line-height: 1.4;
+}
+
+.stage-progress-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.stage-progress-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.stage-progress-bar {
+  width: 0%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #3b82f6 0%, #60a5fa 60%, #93c5fd 100%);
+  transition: width 0.18s ease-out;
+}
+
+.stage-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(241, 245, 249, 0.85);
+}
+
+.stage-progress-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stage-progress-pct {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: #93c5fd;
 }
 
 .spinner {
@@ -2487,6 +2593,45 @@ body.web-fullscreen .stage-card {
 @keyframes toastIn {
   from { opacity: 0; transform: translateY(-8px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+/* Confirm Dialog Modal */
+#confirm-modal {
+  z-index: 160;
+}
+
+.confirm-modal-card {
+  width: min(420px, 92vw);
+}
+
+.confirm-modal-body {
+  padding: 16px 20px 10px;
+}
+
+.confirm-modal-msg {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.confirm-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px 18px;
+}
+
+.btn-danger {
+  background: var(--danger);
+  color: #ffffff;
+  border: 1px solid transparent;
+}
+
+.btn-danger:hover {
+  filter: brightness(0.94);
 }
 
 /* Responsive */

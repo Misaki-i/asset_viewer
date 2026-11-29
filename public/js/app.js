@@ -17,6 +17,8 @@
     modelDrag: true,
     showHitboxes: false,
     spinePma: true,
+    maxZoomPct: 1000,
+    zoomSpeed: 4,
     libraryView: 'flat', // 'flat' | 'tree'
   };
 
@@ -55,6 +57,7 @@
     folderTreeInitialized: false,
     batchThumbRunning: false,
     batchThumbAbort: false,
+    loadSeq: 0,
     unityfs: {
       bundles: [],
       assets: [],
@@ -106,9 +109,23 @@
     }, 2600);
   }
 
-  function setLoading(visible, text) {
+  function setLoading(visible, text, progress = null) {
     $('stage-loading').hidden = !visible;
     if (text) $('stage-loading-text').textContent = text;
+    const wrap = $('stage-progress-wrap');
+    if (!wrap) return;
+    if (!visible || !progress) {
+      wrap.hidden = true;
+      $('stage-progress-bar').style.width = '0%';
+      $('stage-progress-detail').textContent = '';
+      $('stage-progress-pct').textContent = '0%';
+      return;
+    }
+    wrap.hidden = false;
+    const pct = Math.min(100, Math.max(0, Math.round(progress.pct || 0)));
+    $('stage-progress-bar').style.width = `${pct}%`;
+    $('stage-progress-detail').textContent = progress.detail || '';
+    $('stage-progress-pct').textContent = progress.meta || `${pct}%`;
   }
 
   function formatBytes(bytes) {
@@ -173,6 +190,10 @@
     $('set-model-drag').checked = prefs.modelDrag;
     $('set-hitboxes').checked = prefs.showHitboxes;
     $('set-spine-pma').checked = prefs.spinePma;
+    $('set-max-zoom').value = prefs.maxZoomPct;
+    $('set-max-zoom-num').value = prefs.maxZoomPct;
+    $('set-zoom-speed').value = prefs.zoomSpeed;
+    $('set-zoom-speed-num').value = prefs.zoomSpeed;
 
     $('st-hitboxes').classList.toggle('active', prefs.showHitboxes);
     $('st-drag').classList.toggle('active', prefs.modelDrag);
@@ -195,6 +216,8 @@
         blinking: prefs.blinking,
         modelDrag: prefs.modelDrag,
         showHitboxes: prefs.showHitboxes,
+        maxZoom: (prefs.maxZoomPct || 1000) / 100,
+        zoomSpeed: prefs.zoomSpeed || 4,
       });
     }
     if (spineEngine) {
@@ -203,6 +226,8 @@
         modelDrag: prefs.modelDrag,
         showDebug: prefs.showHitboxes,
         pma: prefs.spinePma,
+        maxZoom: (prefs.maxZoomPct || 1000) / 100,
+        zoomSpeed: prefs.zoomSpeed || 4,
       });
     }
   }
@@ -256,7 +281,7 @@
         $('zoom-chip').textContent = `${Math.round(z * 100)}%`;
       },
       onHit: (area, group, idx) => {
-        const msg = group ? `触摸 ${area} → 播放动作 ${group} #${idx + 1}` : `触摸区域: ${area}`;
+        const msg = group ? `触摸 ${area} → 播放 ${group}${idx > 0 ? ` #${idx + 1}` : ''}` : `触摸区域: ${area}`;
         showStageBanner(msg);
       },
       onMotionStart: () => {
@@ -407,6 +432,19 @@
     div.appendChild(thumb);
     div.appendChild(info);
 
+    if (model.source === 'github' && model.cached) {
+      const clearBtn = document.createElement('button');
+      clearBtn.className = 'row-clear-cache-btn';
+      clearBtn.type = 'button';
+      clearBtn.title = '清除此模型缓存';
+      clearBtn.innerHTML = '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h11M8 6V4.5A1 1 0 019 3.5h2a1 1 0 011 1V6M6 6l.7 9.2a1.3 1.3 0 001.3 1.3h4a1.3 1.3 0 001.3-1.3L14 6"/></svg>';
+      clearBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        clearSingleModelCache(model);
+      });
+      div.appendChild(clearBtn);
+    }
+
     if (model.deletable) {
       const del = document.createElement('button');
       del.className = 'row-delete-btn';
@@ -440,7 +478,13 @@
     const root = { key: '__root__', name: '', children: new Map(), models: [] };
 
     for (const m of models) {
-      const rootBucket = m.rootLabel || (m.source === 'github' ? 'GitHub' : m.source === 'sample' ? '内置示例' : '本地模型');
+      let rootBucket = m.rootLabel || (m.source === 'github' ? 'GitHub' : m.source === 'sample' ? '内置示例' : '本地模型');
+      // Shorten "GitHub · owner/repo" to "repo" so multiple GitHub repos remain distinguishable in the narrow sidebar
+      if (rootBucket.startsWith('GitHub · ')) {
+        const repoFull = rootBucket.slice('GitHub · '.length);
+        const parts = repoFull.split('/');
+        rootBucket = parts.length === 2 ? parts[1] : repoFull;
+      }
       const dirParts = m.relDir ? m.relDir.split('/').filter(Boolean) : [];
       // Treat the leaf folder as the model's own folder if there are multiple segments
       const folderParts = dirParts.length > 1 ? [rootBucket, ...dirParts.slice(0, -1)] : [rootBucket];
@@ -535,8 +579,16 @@
             ${thumbMarkup}
             <span class="folder-model-name" title="${escapeHtml(m.name)}">${escapeHtml(labelText)}</span>
             ${m.cached ? `<span class="badge badge-cached">${escapeHtml(t('filterCached'))}</span>` : ''}
+            ${m.source === 'github' && m.cached ? `<button class="row-clear-cache-btn" type="button" title="清除此模型缓存"><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h11M8 6V4.5A1 1 0 019 3.5h2a1 1 0 011 1V6M6 6l.7 9.2a1.3 1.3 0 001.3 1.3h4a1.3 1.3 0 001.3-1.3L14 6"/></svg></button>` : ''}
             ${state.favorites.has(m.id) ? '<span style="color:#f59e0b;font-size:11px;">★</span>' : ''}
           `;
+          const clearBtn = item.querySelector('.row-clear-cache-btn');
+          if (clearBtn) {
+            clearBtn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              clearSingleModelCache(m);
+            });
+          }
           item.addEventListener('click', () => loadModel(m));
           childrenBox.appendChild(item);
         }
@@ -639,6 +691,82 @@
     }
   }
 
+  let activeConfirmResolver = null;
+
+  function openConfirmDialog({ title = '确认操作', message = '', confirmText = '确认', cancelText = '取消' } = {}) {
+    const modal = $('confirm-modal');
+    if (!modal) return Promise.resolve(window.confirm(message || title));
+
+    if (activeConfirmResolver) {
+      activeConfirmResolver(false);
+      activeConfirmResolver = null;
+    }
+
+    $('confirm-modal-title').textContent = title;
+    $('confirm-modal-msg').textContent = message;
+    $('btn-confirm-ok').textContent = confirmText;
+    $('btn-confirm-cancel').textContent = cancelText;
+    modal.hidden = false;
+
+    return new Promise((resolve) => {
+      activeConfirmResolver = resolve;
+    });
+  }
+
+  function closeConfirmDialog(confirmed) {
+    const modal = $('confirm-modal');
+    if (modal) modal.hidden = true;
+    if (activeConfirmResolver) {
+      const fn = activeConfirmResolver;
+      activeConfirmResolver = null;
+      fn(Boolean(confirmed));
+    }
+  }
+
+  function syncActiveCardCacheBtn() {
+    const btn = $('btn-clear-active-cache');
+    if (!btn) return;
+    const m = state.activeModel;
+    btn.hidden = !(m && m.source === 'github' && m.cached);
+  }
+
+  async function clearSingleModelCache(model) {
+    if (!model || model.source !== 'github') return;
+    const ok = await openConfirmDialog({
+      title: '清除模型缓存',
+      message: `确定要清除「${model.name}」的本地缓存吗？清除后下次打开该模型将重新从 GitHub 下载。`,
+      confirmText: '确认清除',
+    });
+    if (!ok) return;
+    try {
+      const res = await fetch(`/api/models/${encodeURIComponent(model.id)}/cache`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || '清除缓存失败', 'error');
+        return;
+      }
+      model.cached = Boolean(data.cached);
+      const libMatch = state.libraryModels.find((x) => x.id === model.id);
+      if (libMatch) libMatch.cached = Boolean(data.cached);
+      if (state.activeModel && state.activeModel.id === model.id) {
+        state.activeModel.cached = Boolean(data.cached);
+      }
+      if (data.cache) {
+        state.githubCache = data.cache;
+        renderGitHubRepos();
+      }
+      syncActiveCardCacheBtn();
+      renderModelLists();
+      if (data.removedFiles > 0) {
+        showToast(`已清除「${model.name}」的缓存（${data.removedFiles} 个文件，释放 ${formatBytes(data.freedBytes)}）`, 'success');
+      } else {
+        showToast(`「${model.name}」暂无本地缓存文件`, 'info');
+      }
+    } catch (err) {
+      showToast(`清除缓存失败: ${err.message || err}`, 'error');
+    }
+  }
+
   function unloadCurrentModel() {
     if (live2dEngine) live2dEngine.unload();
     if (spineEngine) spineEngine.unload();
@@ -647,6 +775,7 @@
     state.activeModel = null;
     state.activeEngine = null;
     state.inspectorData = null;
+    syncActiveCardCacheBtn();
     $('stage-empty').hidden = false;
     $('stage-toolbar').hidden = true;
     $('stage-status-pill').hidden = true;
@@ -654,15 +783,48 @@
     $('quick-panel').hidden = true;
   }
 
-  async function prefetchGitHubModel(model) {
-    if (!model || model.source !== 'github') return;
+  async function prefetchGitHubModel(model, seq) {
+    if (!model || model.source !== 'github') return { ok: true, failedFiles: [], succeeded: 0, total: 0 };
+    const result = { ok: true, failedFiles: [], succeeded: 0, total: 0 };
     try {
       const res = await fetch(`/api/models/${encodeURIComponent(model.id)}/prefetch`, { method: 'POST' });
-      if (!res.ok || !res.body) return;
+      if (!res.ok || !res.body) {
+        result.ok = false;
+        result.failedFiles.push(`预拉取接口返回 HTTP ${res.status}`);
+        return result;
+      }
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
+      const startedAt = performance.now();
       let buf = '';
+      let lastPct = 0;
+
+      const calcProgress = (ev, currentFile = '') => {
+        const loaded = Number(ev.overallLoaded) || 0;
+        const totalB = Number(ev.overallTotal) || 0;
+        let pct = 0;
+        if (totalB > 0) {
+          pct = Math.min(100, Math.round((loaded / totalB) * 100));
+        } else if (ev.total > 0) {
+          const frac = ev.fileTotal > 0 ? Math.min(1, (ev.received || 0) / ev.fileTotal) : 0;
+          pct = Math.min(100, Math.round((((ev.done || 0) + frac) / ev.total) * 100));
+        }
+        // Keep progress monotonic for smoother visual feel
+        if (ev.type !== 'start' && pct < lastPct) pct = lastPct;
+        lastPct = pct;
+
+        const elapsedSec = Math.max(0.25, (performance.now() - startedAt) / 1000);
+        const speedStr = loaded > 0 && elapsedSec > 0.35 ? ` · ${formatBytes(loaded / elapsedSec)}/s` : '';
+        const bytesStr = totalB > 0 ? `${formatBytes(loaded)} / ${formatBytes(totalB)}` : '';
+        const detail = [currentFile, bytesStr].filter(Boolean).join(' · ');
+        return { pct, detail, meta: `${pct}%${speedStr}` };
+      };
+
       while (true) {
+        if (seq !== state.loadSeq) {
+          try { reader.cancel(); } catch { /* ignore */ }
+          return result;
+        }
         const { value, done } = await reader.read();
         if (done) break;
         buf += decoder.decode(value, { stream: true });
@@ -672,22 +834,52 @@
           if (!line.trim()) continue;
           try {
             const ev = JSON.parse(line);
+            if (seq !== state.loadSeq) return result;
             if (ev.type === 'start' && ev.total > 0) {
-              setLoading(true, `正在并发拉取 GitHub 资源 (0/${ev.total})...`);
+              result.total = ev.total;
+              const p = calcProgress(ev, `共 ${ev.total} 个核心文件`);
+              setLoading(true, `正在下载核心资源 (0/${ev.total})`, p);
+            } else if (ev.type === 'chunk') {
+              const p = calcProgress(ev, ev.file || '');
+              setLoading(true, `正在下载核心资源 (${ev.done}/${ev.total})`, p);
             } else if (ev.type === 'progress') {
-              setLoading(true, `正在拉取 GitHub 资源 (${ev.done}/${ev.total}) · ${ev.file || ''}`);
+              result.total = ev.total || result.total;
+              if (typeof ev.succeeded === 'number') result.succeeded = ev.succeeded;
+              const p = calcProgress(ev, ev.file || '');
+              if (ev.ok === false) {
+                setLoading(true, `拉取失败 (${ev.done}/${ev.total}) · ${ev.file || ''}`, p);
+              } else {
+                setLoading(true, `正在下载核心资源 (${ev.succeeded || ev.done}/${ev.total})`, p);
+              }
+            } else if (ev.type === 'done') {
+              result.total = ev.total || result.total;
+              result.succeeded = typeof ev.succeeded === 'number' ? ev.succeeded : result.succeeded;
+              result.failedFiles = Array.isArray(ev.failedFiles) ? ev.failedFiles : [];
+              result.ok = result.failedFiles.length === 0;
+              if (result.ok) {
+                const totalB = Number(ev.overallTotal) || 0;
+                setLoading(true, '资源下载完成，正在初始化渲染...', {
+                  pct: 100,
+                  detail: totalB > 0 ? `共 ${formatBytes(totalB)}` : `共 ${result.total} 个文件`,
+                  meta: '100%',
+                });
+              }
             }
           } catch {
             // ignore
           }
         }
       }
-    } catch {
-      // non-fatal; direct load will still proceed
+    } catch (err) {
+      result.ok = false;
+      result.failedFiles.push(err.message || '预拉取请求中断');
     }
+    return result;
   }
 
   async function loadModel(model) {
+    const seq = ++state.loadSeq;
+    let lastPrefetchError = '';
     setLoading(true, t('loadingModel'));
     try {
       if (live2dEngine) live2dEngine.unload();
@@ -704,9 +896,24 @@
       $('inspector-dock').classList.remove('collapsed');
 
       if (model.source === 'github') {
-        await prefetchGitHubModel(model);
-        model.cached = true;
-        setLoading(true, '正在初始化 WebGL 渲染...');
+        const pf = await prefetchGitHubModel(model, seq);
+        if (seq !== state.loadSeq) return;
+        if (pf && pf.failedFiles && pf.failedFiles.length > 0) {
+          lastPrefetchError = pf.failedFiles[0];
+          model.cached = false;
+          // If all files failed (e.g. proxy down / network unreachable), fail fast with the exact cause
+          if (pf.total > 0 && pf.succeeded === 0) {
+            throw new Error(`核心资源拉取失败（0/${pf.total}）：${pf.failedFiles[0]}`);
+          }
+          showToast(`部分资源预拉取失败，将尝试直接加载：${pf.failedFiles[0]}`, 'error');
+        } else {
+          model.cached = true;
+        }
+        setLoading(true, '正在解码贴图与初始化 WebGL...', {
+          pct: 100,
+          detail: '核心资源已就绪',
+          meta: '100%',
+        });
       }
 
       let inspectorData;
@@ -715,12 +922,14 @@
         live2dCanvas.hidden = false;
         const source = model.localFiles || model.entryUrl;
         inspectorData = await live2dEngine.load(source);
+        if (seq !== state.loadSeq) return;
         state.sidebarTab = 'motions';
         state.quickTab = 'motions';
       } else if (model.engine === 'spine') {
         live2dCanvas.hidden = true;
         spineCanvas.hidden = false;
         inspectorData = await spineEngine.load(model);
+        if (seq !== state.loadSeq) return;
         state.sidebarTab = 'animations';
         state.quickTab = 'animations';
       } else {
@@ -738,6 +947,7 @@
       $('active-model-name').textContent = model.name;
       $('active-model-sub').textContent = model.relDir || model.remoteUrl || model.rootLabel || 'Local Session';
       renderActiveCardThumb(model);
+      syncActiveCardCacheBtn();
 
       // Sync favorite icon & Quick Panel visibility
       $('st-favorite').classList.toggle('favorited', state.favorites.has(model.id));
@@ -760,10 +970,23 @@
         }, 420);
       }
     } catch (err) {
+      if (seq !== state.loadSeq) return;
       console.error(err);
-      showToast(`模型加载失败: ${err.message || err}`, 'error');
+      let detail = err.message || String(err);
+      if (err && (err.status || err.url)) {
+        const fileHint = err.url ? String(err.url).split('/').pop().split('?')[0] : '';
+        const statusHint = err.status ? `HTTP ${err.status}` : '';
+        const extra = [fileHint, statusHint].filter(Boolean).join(', ');
+        if (extra) detail = `${detail} (${extra})`;
+      }
+      if (lastPrefetchError && !detail.includes(lastPrefetchError)) {
+        detail = `${detail} — ${lastPrefetchError}`;
+      }
+      showToast(`模型加载失败: ${detail}`, 'error');
     } finally {
-      setLoading(false);
+      if (seq === state.loadSeq) {
+        setLoading(false);
+      }
     }
   }
 
@@ -2248,6 +2471,9 @@
     $('btn-batch-thumbs').addEventListener('click', runBatchThumbnails);
 
     // Inspector search & collapse
+    $('btn-clear-active-cache').addEventListener('click', () => {
+      if (state.activeModel) clearSingleModelCache(state.activeModel);
+    });
     $('btn-toggle-inspector').addEventListener('click', () => {
       $('inspector-dock').classList.toggle('collapsed');
       setTimeout(() => {
@@ -2320,6 +2546,10 @@
       prefs.showHitboxes = !prefs.showHitboxes;
       savePrefs();
       applyLayoutAndSettingsUI();
+      if (state.activeEngine === 'live2d' && live2dEngine && prefs.showHitboxes) {
+        const count = typeof live2dEngine.getActiveHitboxCount === 'function' ? live2dEngine.getActiveHitboxCount() : 0;
+        showStageBanner(count > 0 ? `已显示 ${count} 个可点击触发区，点击框内播放动画` : '当前模型未检测到可见的触发区');
+      }
     });
     $('st-drag').addEventListener('click', () => {
       prefs.modelDrag = !prefs.modelDrag;
@@ -2357,8 +2587,24 @@
       btn.addEventListener('click', () => openSettingsTab(btn.dataset.tab));
     });
 
+    // Confirm dialog bindings
+    $('btn-confirm-ok').addEventListener('click', () => closeConfirmDialog(true));
+    $('btn-confirm-cancel').addEventListener('click', () => closeConfirmDialog(false));
+    $('btn-close-confirm').addEventListener('click', () => closeConfirmDialog(false));
+    $('confirm-modal').addEventListener('click', (e) => {
+      if (e.target === $('confirm-modal')) closeConfirmDialog(false);
+    });
+
     $('btn-add-gh-repo').addEventListener('click', handleAddGitHubRepo);
     $('btn-clear-gh-cache').addEventListener('click', async () => {
+      const c = state.githubCache || { fileCount: 0, totalBytes: 0 };
+      const sizeHint = c.totalBytes > 0 ? `（共 ${c.fileCount} 个文件，${formatBytes(c.totalBytes)}）` : '';
+      const ok = await openConfirmDialog({
+        title: '清空全部 GitHub 缓存',
+        message: `确定要清空所有 GitHub 模型的本地缓存吗${sizeHint}？清空后再次预览需要重新下载。`,
+        confirmText: '确认清空',
+      });
+      if (!ok) return;
       const res = await fetch('/api/github/cache/clear', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2368,6 +2614,10 @@
       if (res.ok) {
         state.githubCache = data.cache || { fileCount: 0, totalBytes: 0 };
         state.libraryModels.forEach((m) => { if (m.source === 'github') m.cached = false; });
+        if (state.activeModel && state.activeModel.source === 'github') {
+          state.activeModel.cached = false;
+        }
+        syncActiveCardCacheBtn();
         renderGitHubRepos();
         renderModelLists();
         showToast('已清空 GitHub 本地缓存', 'success');
@@ -2383,6 +2633,24 @@
     $('set-render-scale').addEventListener('input', (e) => updateRenderScale(e.target.value));
     $('set-render-scale-num').addEventListener('change', (e) => updateRenderScale(e.target.value));
     $('btn-reset-render-scale').addEventListener('click', () => updateRenderScale(1.5));
+
+    const updateMaxZoom = (val) => {
+      prefs.maxZoomPct = Math.min(2000, Math.max(200, Math.round((parseFloat(val) || 1000) / 100) * 100));
+      savePrefs();
+      applyLayoutAndSettingsUI();
+    };
+    $('set-max-zoom').addEventListener('input', (e) => updateMaxZoom(e.target.value));
+    $('set-max-zoom-num').addEventListener('change', (e) => updateMaxZoom(e.target.value));
+    $('btn-reset-max-zoom').addEventListener('click', () => updateMaxZoom(1000));
+
+    const updateZoomSpeed = (val) => {
+      prefs.zoomSpeed = Math.min(20, Math.max(1, Math.round(parseFloat(val) || 4)));
+      savePrefs();
+      applyLayoutAndSettingsUI();
+    };
+    $('set-zoom-speed').addEventListener('input', (e) => updateZoomSpeed(e.target.value));
+    $('set-zoom-speed-num').addEventListener('change', (e) => updateZoomSpeed(e.target.value));
+    $('btn-reset-zoom-speed').addEventListener('click', () => updateZoomSpeed(4));
 
     const bindSwitch = (id, key) => {
       $(id).addEventListener('change', (e) => {
@@ -2433,6 +2701,10 @@
     window.addEventListener('keydown', (e) => {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
       if (e.key === 'Escape') {
+        if (!$('confirm-modal').hidden) {
+          closeConfirmDialog(false);
+          return;
+        }
         $('settings-modal').hidden = true;
         $('file-preview-modal').hidden = true;
         document.body.classList.remove('web-fullscreen');

@@ -5,6 +5,7 @@ const multer = require('multer');
 const AdmZip = require('adm-zip');
 const { scanDirectoryRoot, listModelFiles } = require('./lib/scanner');
 const { validateRemoteUrl, scanRemoteUrl } = require('./lib/remote');
+const { httpGet, detectSystemProxyUrl } = require('./lib/net');
 const { parseUnityFS } = require('./lib/unityfs/parser');
 const {
   detectModelsFromAssets,
@@ -20,6 +21,7 @@ const {
   fetchGitHubFileCached,
   getCacheStats,
   clearCache,
+  clearModelCache,
   isGitHubModelCached,
 } = require('./lib/github');
 
@@ -277,19 +279,19 @@ function createApp(options = {}) {
 
     try {
       await validateRemoteUrl(targetUrl);
-      const upstream = await fetch(targetUrl, {
-        redirect: 'follow',
+      const upstream = await httpGet(targetUrl, {
         headers: { 'User-Agent': 'AssetViewer/1.0' },
+        connectTimeoutMs: 30000,
+        stallTimeoutMs: 45000,
       });
       if (!upstream.ok) {
         return res.status(upstream.status).send(`Upstream error ${upstream.status}`);
       }
-      const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+      const contentType = upstream.headers['content-type'] || 'application/octet-stream';
       res.setHeader('Content-Type', contentType);
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Cache-Control', 'public, max-age=300');
-      const arrayBuffer = await upstream.arrayBuffer();
-      return res.send(Buffer.from(arrayBuffer));
+      return res.send(upstream.buffer);
     } catch (err) {
       return res.status(502).json({ error: err.message || 'Remote proxy failed' });
     }
@@ -314,11 +316,13 @@ function createApp(options = {}) {
       }
       return res.sendFile(filePath);
     } catch (err) {
+      console.warn(`[gh-raw] ${relPath} failed: ${err.message}`);
       return res.status(502).json({ error: err.message || 'GitHub 文件代理失败' });
     }
   });
 
-  // Parallel prefetch all files of a GitHub model into local disk cache with NDJSON progress streaming
+  // Parallel prefetch ONLY essential first-frame files of a GitHub model into local disk cache
+  // (Skips bulky on-demand motions/*.motion3.json and audio so textures + moc3/skel load immediately!)
   app.post('/api/models/:id/prefetch', async (req, res) => {
     const model = modelCache.find((m) => m.id === req.params.id);
     if (!model || model.source !== 'github') {
@@ -328,40 +332,132 @@ function createApp(options = {}) {
     if (!repoConfig) return res.status(404).json({ error: 'GitHub 仓库配置不存在' });
 
     const dirPrefix = model.relDir && model.relDir !== repoConfig.repo ? `${model.relDir}/` : '';
-    const candidateFiles = Array.isArray(model.filesManifest)
-      ? model.filesManifest
-          .filter((f) => /\.(skel|atlas|txt|json|png|jpg|jpeg|webp|moc3|moc)$/i.test(f.name))
-          .slice(0, 32)
-          .map((f) => `${dirPrefix}${f.relPath}`)
-      : [model.relPath].filter(Boolean);
+    let candidateItems = [];
+
+    if (Array.isArray(model.filesManifest) && model.filesManifest.length > 0) {
+      candidateItems = model.filesManifest
+        .filter((f) => {
+          const lower = f.name.toLowerCase();
+          if (model.engine === 'live2d') {
+            // Skip motions, expressions, and audio during initial prefetch (loaded lazily on demand)
+            if (/\.(motion3\.json|mtn|exp3\.json|wav|mp3|ogg)$/i.test(lower)) return false;
+            return /\.(model3?\.json|moc3?|physics3?\.json|pose3?\.json|cdi3\.json|png|jpg|jpeg|webp)$/i.test(lower);
+          }
+          // Spine: skip config json, prefetch atlas + skel/json + texture pages
+          if (/\.cfg\.json$/i.test(lower)) return false;
+          return /\.(skel(\.bytes)?|atlas(\.txt)?|json|png|jpg|jpeg|webp)$/i.test(lower);
+        })
+        .map((f) => ({ rel: `${dirPrefix}${f.relPath}`, name: f.name, size: f.size || 0 }));
+    } else if (model.relPath) {
+      candidateItems = [{ rel: model.relPath, name: model.relPath.split('/').pop(), size: 0 }];
+    }
 
     res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache');
 
     let done = 0;
+    let succeeded = 0;
     let cacheHits = 0;
-    const total = candidateFiles.length;
-    res.write(`${JSON.stringify({ type: 'start', done, total })}\n`);
+    let failedFiles = [];
+    const total = candidateItems.length;
+    const totalBytes = candidateItems.reduce((sum, it) => sum + (it.size || 0), 0);
+    const fileLoadedMap = new Map();
+    const fileTotalMap = new Map();
+    for (const it of candidateItems) {
+      fileLoadedMap.set(it.rel, 0);
+      fileTotalMap.set(it.rel, it.size || 0);
+    }
+    const getOverallProgress = () => {
+      let overallLoaded = 0;
+      let overallTotal = 0;
+      for (const it of candidateItems) {
+        const l = fileLoadedMap.get(it.rel) || 0;
+        const t = Math.max(fileTotalMap.get(it.rel) || 0, l);
+        overallLoaded += l;
+        overallTotal += t;
+      }
+      return { overallLoaded, overallTotal: Math.max(overallTotal, totalBytes) };
+    };
 
-    const queue = [...candidateFiles];
-    const concurrency = Math.min(6, queue.length);
+    const writeEvent = (obj) => {
+      if (!res.writableEnded) {
+        res.write(`${JSON.stringify(obj)}\n`);
+      }
+    };
+    writeEvent({ type: 'start', done, total, overallLoaded: 0, overallTotal: totalBytes });
+
+    const queue = [...candidateItems];
+    const concurrency = Math.min(4, Math.max(1, queue.length));
     const workers = Array.from({ length: concurrency }, async () => {
       while (queue.length > 0) {
-        const rel = queue.shift();
+        const item = queue.shift();
+        let fileOk = false;
+        let fileErr = '';
         try {
-          const { fromCache } = await fetchGitHubFileCached(repoConfig, rel, GH_CACHE_DIR, false);
+          const { fromCache } = await fetchGitHubFileCached(repoConfig, item.rel, GH_CACHE_DIR, false, {
+            expectedSize: item.size,
+            onProgress: (received, fileTotal) => {
+              const effectiveTotal = fileTotal || item.size || 0;
+              if (effectiveTotal > (fileTotalMap.get(item.rel) || 0)) {
+                fileTotalMap.set(item.rel, effectiveTotal);
+              }
+              fileLoadedMap.set(item.rel, received);
+              const { overallLoaded, overallTotal } = getOverallProgress();
+              writeEvent({
+                type: 'chunk',
+                done,
+                total,
+                file: item.name,
+                received,
+                fileTotal: effectiveTotal,
+                overallLoaded,
+                overallTotal,
+              });
+            },
+          });
           if (fromCache) cacheHits += 1;
-        } catch {
-          // non-fatal during prefetch; actual engine load will report if required file failed
+          succeeded += 1;
+          fileOk = true;
+          const finalSize = Math.max(fileTotalMap.get(item.rel) || 0, fileLoadedMap.get(item.rel) || 0, item.size || 0);
+          fileLoadedMap.set(item.rel, finalSize);
+          fileTotalMap.set(item.rel, finalSize);
+        } catch (err) {
+          fileErr = err.message || '拉取失败';
+          console.warn(`[prefetch] ${item.rel} failed: ${fileErr}`);
+          failedFiles.push(`${item.name}: ${fileErr}`);
         } finally {
           done += 1;
-          res.write(`${JSON.stringify({ type: 'progress', done, total, file: rel.split('/').pop(), cacheHits })}\n`);
+          const { overallLoaded, overallTotal } = getOverallProgress();
+          writeEvent({
+            type: 'progress',
+            done,
+            total,
+            succeeded,
+            failed: failedFiles.length,
+            file: item.name,
+            size: item.size,
+            cacheHits,
+            ok: fileOk,
+            overallLoaded,
+            overallTotal,
+            ...(fileErr ? { error: fileErr } : {}),
+          });
         }
       }
     });
 
     await Promise.all(workers);
-    res.write(`${JSON.stringify({ type: 'done', done, total, cacheHits })}\n`);
+    const finalStats = getOverallProgress();
+    writeEvent({
+      type: 'done',
+      done,
+      total,
+      succeeded,
+      cacheHits,
+      failedFiles,
+      overallLoaded: finalStats.overallLoaded,
+      overallTotal: finalStats.overallTotal,
+    });
     return res.end();
   });
 
@@ -524,6 +620,25 @@ function createApp(options = {}) {
     clearCache(GH_CACHE_DIR, repoId);
     res.json({
       ok: true,
+      cache: getCacheStats(GH_CACHE_DIR),
+    });
+  });
+
+  // API: Clear local disk cache for a single GitHub model
+  app.delete('/api/models/:id/cache', (req, res) => {
+    const model = modelCache.find((m) => m.id === req.params.id);
+    if (!model) return res.status(404).json({ error: 'Model not found' });
+    if (model.source !== 'github' || !model.githubRepoId) {
+      return res.status(400).json({ error: '仅支持清除 GitHub 模型的本地缓存' });
+    }
+    const repoModels = appState.githubModels[model.githubRepoId] || [];
+    const { removedFiles, freedBytes } = clearModelCache(model, repoModels, GH_CACHE_DIR);
+    return res.json({
+      ok: true,
+      modelId: model.id,
+      removedFiles,
+      freedBytes,
+      cached: isGitHubModelCached(model, GH_CACHE_DIR),
       cache: getCacheStats(GH_CACHE_DIR),
     });
   });

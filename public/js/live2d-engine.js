@@ -20,6 +20,8 @@ class Live2DEngine {
       blinking: true,
       modelDrag: true,
       showHitboxes: false,
+      maxZoom: 10,
+      zoomSpeed: 4,
     };
 
     this.paramOverrides = new Map();
@@ -28,6 +30,10 @@ class Live2DEngine {
     this.activeMotionStart = 0;
     this.activeMotionDuration = 3000;
     this.activeExpression = null;
+    this.hitboxCandidates = [];
+    this.lastVisibleHitboxes = [];
+    this.hoveredHitboxName = null;
+    this.flashHitbox = null;
 
     this.isDragging = false;
     this.dragMoved = false;
@@ -91,6 +97,8 @@ class Live2DEngine {
       }
     }
     if (!this.options.showHitboxes) {
+      this.hoveredHitboxName = null;
+      this.canvas.style.cursor = '';
       this._clearOverlay();
     }
   }
@@ -121,16 +129,26 @@ class Live2DEngine {
     this.canvas.hidden = false;
     this.resize();
 
-    const model = await PIXI.live2d.Live2DModel.from(source, {
+    const loadOpts = {
       autoInteract: false,
       autoUpdate: true,
-    });
+    };
+    // Avoid blocking initial render on preloading huge motion packs; motions load lazily on demand
+    if (PIXI.live2d.MotionPreloadStrategy && typeof PIXI.live2d.MotionPreloadStrategy.NONE !== 'undefined') {
+      loadOpts.motionPreload = PIXI.live2d.MotionPreloadStrategy.NONE;
+    }
+
+    const model = await PIXI.live2d.Live2DModel.from(source, loadOpts);
 
     this.model = model;
     this.paramOverrides.clear();
     this.partOverrides.clear();
     this.activeMotionKey = null;
     this.activeExpression = null;
+    this.hoveredHitboxName = null;
+    this.flashHitbox = null;
+    this.lastVisibleHitboxes = [];
+    this.hitboxCandidates = this._discoverHitboxCandidates();
 
     model.anchor.set(0.5, 0.5);
     this.app.stage.addChild(model);
@@ -186,6 +204,11 @@ class Live2DEngine {
     this.partOverrides.clear();
     this.activeMotionKey = null;
     this.activeExpression = null;
+    this.hitboxCandidates = [];
+    this.lastVisibleHitboxes = [];
+    this.hoveredHitboxName = null;
+    this.flashHitbox = null;
+    this.canvas.style.cursor = '';
     this._clearOverlay();
   }
 
@@ -200,20 +223,45 @@ class Live2DEngine {
     let maxX = -Infinity;
     let maxY = -Infinity;
 
+    // Collect hit-area drawable indices so invisible touch/drag/collider polygons never skew framing
+    const hitAreaIndices = new Set();
+    if (im && im.hitAreas && typeof im.hitAreas === 'object') {
+      for (const ha of Object.values(im.hitAreas)) {
+        if (ha && typeof ha.index === 'number') hitAreaIndices.add(ha.index);
+      }
+    }
+
     if (im && typeof im.getDrawableBounds === 'function') {
       const ids = im.coreModel && im.coreModel._drawableIds ? im.coreModel._drawableIds : [];
       const count = ids.length || (im.coreModel && typeof im.coreModel.getDrawableCount === 'function' ? im.coreModel.getDrawableCount() : 0);
       for (let i = 0; i < count; i++) {
         try {
+          if (hitAreaIndices.has(i)) continue;
+          const id = ids[i] || '';
+          if (/^(hitarea|touch|drag|collider)/i.test(id)) continue;
           if (im.coreModel && typeof im.coreModel.getDrawableOpacity === 'function' && im.coreModel.getDrawableOpacity(i) <= 0.01) {
             continue;
           }
           const b = im.getDrawableBounds(i);
           if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.y) || b.width <= 0 || b.height <= 0) continue;
-          if (b.x < minX) minX = b.x;
-          if (b.y < minY) minY = b.y;
-          if (b.x + b.width > maxX) maxX = b.x + b.width;
-          if (b.y + b.height > maxY) maxY = b.y + b.height;
+
+          // Ignore off-canvas parked effects or trigger polygons far outside the authored canvas
+          if (b.x + b.width < -mw * 0.15 || b.x > mw * 1.15 || b.y + b.height < -mh * 0.15 || b.y > mh * 1.15) {
+            continue;
+          }
+
+          // Clamp to the model's authored canvas [0, mw] x [0, mh] so parallax backgrounds
+          // or stray off-canvas parts never shrink the initial framing below the canvas size
+          const x1 = Math.max(0, b.x);
+          const y1 = Math.max(0, b.y);
+          const x2 = Math.min(mw, b.x + b.width);
+          const y2 = Math.min(mh, b.y + b.height);
+          if (x2 <= x1 || y2 <= y1) continue;
+
+          if (x1 < minX) minX = x1;
+          if (y1 < minY) minY = y1;
+          if (x2 > maxX) maxX = x2;
+          if (y2 > maxY) maxY = y2;
         } catch {
           // ignore
         }
@@ -229,14 +277,14 @@ class Live2DEngine {
       const tightW = maxX - minX;
       const tightH = maxY - minY;
       if (tightW > mw * 0.08 && tightH > mh * 0.08) {
-        targetW = tightW;
-        targetH = tightH;
+        targetW = Math.min(mw, tightW);
+        targetH = Math.min(mh, tightH);
         centerOffsetX = (minX + maxX) / 2 - mw / 2;
         centerOffsetY = (minY + maxY) / 2 - mh / 2;
       }
     }
 
-    let scale = Math.min((rect.width * 0.8) / targetW, (rect.height * 0.82) / targetH);
+    let scale = Math.min((rect.width * 0.84) / targetW, (rect.height * 0.86) / targetH);
     if (!Number.isFinite(scale) || scale <= 0) scale = 0.25;
     return { scale, centerOffsetX, centerOffsetY };
   }
@@ -360,7 +408,9 @@ class Live2DEngine {
       });
     }
 
-    const hitAreas = im.hitAreas ? Object.keys(im.hitAreas) : [];
+    const hitAreas = this.hitboxCandidates.length > 0
+      ? this.hitboxCandidates.map((h) => h.name)
+      : (im.hitAreas ? Object.keys(im.hitAreas) : []);
     return { motions, expressions, parameters, parts, hitAreas };
   }
 
@@ -484,56 +534,285 @@ class Live2DEngine {
     this.overlayCtx.clearRect(0, 0, this.overlayCanvas.width, this.overlayCanvas.height);
   }
 
+  _discoverHitboxCandidates() {
+    if (!this.model || !this.model.internalModel) return [];
+    const im = this.model.internalModel;
+    const candidates = [];
+    const seenIndices = new Set();
+
+    // 1. Explicit HitAreas declared in model3.json / model.json
+    const hitAreas = im.hitAreas || {};
+    for (const [name, area] of Object.entries(hitAreas)) {
+      if (!area || typeof area.index !== 'number' || area.index < 0) continue;
+      seenIndices.add(area.index);
+      candidates.push({ name, index: area.index, explicit: true });
+    }
+
+    // 2. Auto-discovered Touch* / HitArea* ArtMeshes inside .moc3 (e.g. Azur Lane / Unity Live2D)
+    const ids = im.coreModel && im.coreModel._drawableIds ? im.coreModel._drawableIds : [];
+    for (let i = 0; i < ids.length; i++) {
+      if (seenIndices.has(i)) continue;
+      const id = ids[i] || '';
+      if (/^(Touch[A-Za-z0-9_]*|HitArea[A-Za-z0-9_]*|ArtMesh_?Hit[A-Za-z0-9_]*)$/i.test(id)) {
+        seenIndices.add(i);
+        candidates.push({ name: id, index: i, explicit: false });
+      }
+    }
+
+    return candidates;
+  }
+
+  _convexHull(points) {
+    if (points.length <= 3) return points;
+    const pts = points.slice().sort((a, b) => (a.x === b.x ? a.y - b.y : a.x - b.x));
+    const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+    const lower = [];
+    for (const p of pts) {
+      while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) {
+        lower.pop();
+      }
+      lower.push(p);
+    }
+    const upper = [];
+    for (let i = pts.length - 1; i >= 0; i--) {
+      const p = pts[i];
+      while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) {
+        upper.pop();
+      }
+      upper.push(p);
+    }
+    lower.pop();
+    upper.pop();
+    return lower.concat(upper);
+  }
+
+  _pointInPolygon(px, py, poly) {
+    if (!poly || poly.length < 3) return false;
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const xi = poly[i].x;
+      const yi = poly[i].y;
+      const xj = poly[j].x;
+      const yj = poly[j].y;
+      const intersect = ((yi > py) !== (yj > py)) && (px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-9) + xi);
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  }
+
+  _polygonArea(poly) {
+    if (!poly || poly.length < 3) return 0;
+    let sum = 0;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      sum += poly[j].x * poly[i].y - poly[i].x * poly[j].y;
+    }
+    return Math.abs(sum) / 2;
+  }
+
+  _getVisibleHitboxes() {
+    if (!this.model || !this.model.internalModel || this.hitboxCandidates.length === 0) return [];
+    const im = this.model.internalModel;
+    const rect = this.stageEl.getBoundingClientRect();
+    const stageW = Math.max(rect.width, 1);
+    const stageH = Math.max(rect.height, 1);
+    const out = [];
+
+    for (let cIdx = 0; cIdx < this.hitboxCandidates.length; cIdx++) {
+      const cand = this.hitboxCandidates[cIdx];
+      try {
+        // Auto-discovered Touch* drawables must be active/visible (opacity > 0.01)
+        if (!cand.explicit && im.coreModel && typeof im.coreModel.getDrawableOpacity === 'function') {
+          if (im.coreModel.getDrawableOpacity(cand.index) <= 0.01) continue;
+        }
+
+        let poly = [];
+        if (typeof im.getDrawableVertices === 'function') {
+          const verts = im.getDrawableVertices(cand.index);
+          if (verts && verts.length >= 6) {
+            const pts = [];
+            for (let j = 0; j < verts.length; j += 2) {
+              const vx = verts[j];
+              const vy = verts[j + 1];
+              if (!Number.isFinite(vx) || !Number.isFinite(vy)) continue;
+              const gp = this.model.toGlobal(new PIXI.Point(vx, vy));
+              pts.push({ x: gp.x, y: gp.y });
+            }
+            if (pts.length >= 3) {
+              poly = this._convexHull(pts);
+            }
+          }
+        }
+
+        if (poly.length < 3) {
+          const b = im.getDrawableBounds(cand.index);
+          if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.y) || b.width <= 0 || b.height <= 0) continue;
+          const tl = this.model.toGlobal(new PIXI.Point(b.x, b.y));
+          const tr = this.model.toGlobal(new PIXI.Point(b.x + b.width, b.y));
+          const br = this.model.toGlobal(new PIXI.Point(b.x + b.width, b.y + b.height));
+          const bl = this.model.toGlobal(new PIXI.Point(b.x, b.y + b.height));
+          poly = [tl, tr, br, bl].map((p) => ({ x: p.x, y: p.y }));
+        }
+
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const p of poly) {
+          if (p.x < minX) minX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y > maxY) maxY = p.y;
+        }
+        const w = maxX - minX;
+        const h = maxY - minY;
+        if (w < 6 || h < 6) continue;
+        // Skip parked / off-screen hitboxes completely outside the stage viewport
+        if (maxX < 0 || minX > stageW || maxY < 0 || minY > stageH) continue;
+
+        const area = this._polygonArea(poly) || (w * h);
+        out.push({
+          name: cand.name,
+          index: cand.index,
+          colorIndex: cIdx,
+          poly,
+          minX,
+          minY,
+          maxX,
+          maxY,
+          w,
+          h,
+          area,
+          coversStage: (w * h) > stageW * stageH * 0.85,
+        });
+      } catch {
+        // ignore invalid drawable
+      }
+    }
+
+    // Draw largest boxes first so smaller specific boxes (e.g. TouchHead) stay on top
+    out.sort((a, b) => b.area - a.area);
+    return out;
+  }
+
+  getActiveHitboxCount() {
+    return this._getVisibleHitboxes().length;
+  }
+
+  _hitTestInteractive(px, py) {
+    const boxes = this._getVisibleHitboxes();
+    // Pick smallest-area polygon containing (px, py) so specific regions win over big overlays
+    let best = null;
+    for (let i = boxes.length - 1; i >= 0; i--) {
+      const box = boxes[i];
+      if (px < box.minX || px > box.maxX || py < box.minY || py > box.maxY) continue;
+      if (this._pointInPolygon(px, py, box.poly)) {
+        best = box;
+        break;
+      }
+    }
+    return best;
+  }
+
+  _resolveMotionForHitbox(areaName) {
+    const mm = this.model && this.model.internalModel && this.model.internalModel.motionManager;
+    const defs = (mm && mm.definitions) || {};
+    const groupKeys = Object.keys(defs).filter((g) => Array.isArray(defs[g]) && defs[g].length > 0);
+    if (groupKeys.length === 0) return null;
+
+    const rawLower = String(areaName || '').toLowerCase();
+    const snakeLower = String(areaName || '')
+      .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+      .toLowerCase();
+    const stripped = snakeLower.replace(/^(touch_?|hit_?area_?|tap_?)/i, '');
+    const compactRaw = rawLower.replace(/[_\-\s]/g, '');
+
+    // 1. Direct match: TouchHead -> touch_head, TouchDrag1 -> touch_drag1, TouchIdle12 -> touch_idle12
+    let targetGroup =
+      groupKeys.find((g) => g.toLowerCase() === snakeLower || g.toLowerCase() === rawLower) ||
+      groupKeys.find((g) => g.toLowerCase().replace(/[_\-\s]/g, '') === compactRaw) ||
+      // 2. Standard Cubism naming: Head -> TapHead / tap_head / touch_head
+      groupKeys.find((g) => {
+        const gl = g.toLowerCase();
+        return gl === `tap${stripped}` || gl === `tap_${stripped}` || gl === `touch_${stripped}` || gl === `touch${stripped}`;
+      });
+
+    // 3. Numbered fallback (e.g. TouchDrag14 -> touch_idle14 or any touch_drag*)
+    if (!targetGroup) {
+      const numMatch = rawLower.match(/(drag|idle)(\d+)$/);
+      if (numMatch) {
+        const [, kind, num] = numMatch;
+        targetGroup =
+          groupKeys.find((g) => g.toLowerCase() === `touch_idle${num}` || g.toLowerCase() === `idle${num}`) ||
+          groupKeys.find((g) => g.toLowerCase().startsWith(`touch_${kind}`));
+      }
+    }
+
+    // 4. Substring & semantic fallback
+    if (!targetGroup && stripped) {
+      targetGroup = groupKeys.find((g) => g.toLowerCase().includes(stripped));
+    }
+    if (!targetGroup) {
+      targetGroup =
+        groupKeys.find((g) => /^(tap|flick|touch)/i.test(g)) ||
+        groupKeys.find((g) => /^main_/i.test(g)) ||
+        groupKeys.find((g) => !/^idle\d*$/i.test(g)) ||
+        groupKeys[0];
+    }
+
+    return targetGroup || null;
+  }
+
   _drawHitboxes() {
     this._clearOverlay();
     if (!this.options.showHitboxes || !this.model || !this.model.internalModel) return;
-    const im = this.model.internalModel;
-    const hitAreas = im.hitAreas || {};
-    const names = Object.keys(hitAreas);
-    if (names.length === 0) return;
 
-    const palette = ['#facc15', '#f472b6', '#60a5fa', '#34d399', '#fb923c', '#c084fc'];
+    const boxes = this._getVisibleHitboxes();
+    this.lastVisibleHitboxes = boxes;
+    if (boxes.length === 0) return;
+
+    const rect = this.stageEl.getBoundingClientRect();
+    const stageW = Math.max(rect.width, 1);
+    const stageH = Math.max(rect.height, 1);
+    const now = performance.now();
+    const palette = ['#38bdf8', '#fb7185', '#facc15', '#4ade80', '#fb923c', '#c084fc', '#f472b6', '#2dd4bf'];
     const ctx = this.overlayCtx;
+
     ctx.save();
-    ctx.lineWidth = 2;
-    ctx.font = 'bold 13px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = '600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
     ctx.textBaseline = 'top';
 
-    names.forEach((name, idx) => {
-      const area = hitAreas[name];
-      if (!area || typeof area.index !== 'number' || area.index < 0) return;
-      let bounds;
-      try {
-        bounds = im.getDrawableBounds(area.index);
-      } catch {
-        return;
-      }
-      if (!bounds || bounds.width <= 0 || bounds.height <= 0) return;
+    for (const box of boxes) {
+      const color = palette[box.colorIndex % palette.length];
+      const isHovered = this.hoveredHitboxName === box.name;
+      const isFlashing = Boolean(this.flashHitbox && this.flashHitbox.name === box.name && now < this.flashHitbox.until);
 
-      const tl = this.model.toGlobal(new PIXI.Point(bounds.x, bounds.y));
-      const br = this.model.toGlobal(new PIXI.Point(bounds.x + bounds.width, bounds.y + bounds.height));
-      const x = Math.min(tl.x, br.x);
-      const y = Math.min(tl.y, br.y);
-      const w = Math.abs(br.x - tl.x);
-      const h = Math.abs(br.y - tl.y);
-      const color = palette[idx % palette.length];
+      ctx.beginPath();
+      box.poly.forEach((p, idx) => {
+        if (idx === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      });
+      ctx.closePath();
 
-      ctx.strokeStyle = color;
-      ctx.fillStyle = `${color}22`;
-      ctx.fillRect(x, y, w, h);
-      ctx.strokeRect(x, y, w, h);
+      const fillAlpha = isFlashing ? '4d' : (isHovered ? '36' : (box.coversStage ? '0c' : '1d'));
+      ctx.fillStyle = `${color}${fillAlpha}`;
+      ctx.fill();
 
-      // High-contrast label like l2d.su
-      const label = name;
-      const lx = x + 6;
-      const ly = y + 5;
-      ctx.lineWidth = 3.5;
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.88)';
+      ctx.lineWidth = isFlashing ? 3 : (isHovered ? 2.4 : 1.5);
+      ctx.strokeStyle = isFlashing ? '#ffffff' : color;
+      ctx.stroke();
+
+      // Label clamped inside the visible stage area so tall/edge boxes stay readable
+      const mapped = isHovered ? this._resolveMotionForHitbox(box.name) : null;
+      const label = mapped ? `${box.name}  ▶ ${mapped}` : box.name;
+      const lx = Math.min(Math.max(8, box.minX + 6), Math.max(8, stageW - 140));
+      const ly = Math.min(Math.max(8, box.minY + 5), Math.max(8, stageH - 22));
+
+      ctx.lineWidth = 3.2;
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
       ctx.strokeText(label, lx, ly);
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = isHovered || isFlashing ? '#fef08a' : '#ffffff';
       ctx.fillText(label, lx, ly);
-      ctx.lineWidth = 2;
-    });
+    }
 
     ctx.restore();
   }
@@ -560,12 +839,26 @@ class Live2DEngine {
       if (this.isDragging && this.options.modelDrag) {
         const dx = e.clientX - this.dragStart.x;
         const dy = e.clientY - this.dragStart.y;
-        if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+        if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
           this.dragMoved = true;
         }
         this.offsetX = this.dragStart.ox + dx;
         this.offsetY = this.dragStart.oy + dy;
         this._applyTransform();
+      } else if (this.options.showHitboxes) {
+        const hit = this._hitTestInteractive(px, py);
+        this.hoveredHitboxName = hit ? hit.name : null;
+        this.canvas.style.cursor = hit ? 'pointer' : '';
+      } else if (this.hoveredHitboxName) {
+        this.hoveredHitboxName = null;
+        this.canvas.style.cursor = '';
+      }
+    });
+
+    this.canvas.addEventListener('pointerleave', () => {
+      if (this.hoveredHitboxName) {
+        this.hoveredHitboxName = null;
+        this.canvas.style.cursor = '';
       }
     });
 
@@ -587,8 +880,12 @@ class Live2DEngine {
       const rect = this.canvas.getBoundingClientRect();
       const cx = e.clientX - rect.left - rect.width / 2;
       const cy = e.clientY - rect.top - rect.height / 2;
-      const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
-      const nextZoom = Math.min(6, Math.max(0.15, this.zoom * factor));
+      const speedPct = Math.min(20, Math.max(1, Number(this.options.zoomSpeed) || 4));
+      const maxZoom = Math.min(20, Math.max(2, Number(this.options.maxZoom) || 10));
+      const intensity = Math.min(1, Math.max(0.35, Math.abs(e.deltaY) / 50));
+      const step = 1 + (speedPct / 100) * intensity;
+      const factor = e.deltaY < 0 ? step : 1 / step;
+      const nextZoom = Math.min(maxZoom, Math.max(0.15, this.zoom * factor));
       const ratio = nextZoom / this.zoom;
       this.offsetX = cx - (cx - this.offsetX) * ratio;
       this.offsetY = cy - (cy - this.offsetY) * ratio;
@@ -602,30 +899,31 @@ class Live2DEngine {
   }
 
   _handleTap(e) {
-    if (!this.model || typeof this.model.hitTest !== 'function') return;
+    if (!this.model) return;
     const rect = this.canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    let hits = [];
-    try {
-      hits = this.model.hitTest(x, y) || [];
-    } catch {
-      hits = [];
-    }
-    if (hits.length === 0) return;
 
-    const area = hits[0];
+    // 1. Prefer exact polygon hit test across both explicit HitAreas and auto-discovered Touch* meshes
+    let area = null;
+    const hit = this._hitTestInteractive(x, y);
+    if (hit) {
+      area = hit.name;
+    } else if (typeof this.model.hitTest === 'function') {
+      try {
+        const hits = this.model.hitTest(x, y) || [];
+        if (hits.length > 0) area = hits[0];
+      } catch {
+        // ignore
+      }
+    }
+    if (!area) return;
+
+    this.flashHitbox = { name: area, until: performance.now() + 450 };
+
     const mm = this.model.internalModel && this.model.internalModel.motionManager;
     const defs = (mm && mm.definitions) || {};
-    const groupKeys = Object.keys(defs);
-    const areaLower = area.toLowerCase();
-
-    // Find best matching motion group for the touched area
-    let targetGroup =
-      groupKeys.find((g) => g.toLowerCase() === `tap${areaLower}` || g.toLowerCase() === `tap_${areaLower}` || g.toLowerCase() === `touch_${areaLower}`) ||
-      groupKeys.find((g) => g.toLowerCase().includes(areaLower)) ||
-      groupKeys.find((g) => g.toLowerCase().startsWith('tap') || g.toLowerCase().startsWith('flick')) ||
-      groupKeys.find((g) => g.toLowerCase() !== 'idle' && defs[g] && defs[g].length > 0);
+    const targetGroup = this._resolveMotionForHitbox(area);
 
     if (targetGroup && Array.isArray(defs[targetGroup]) && defs[targetGroup].length > 0) {
       const idx = Math.floor(Math.random() * defs[targetGroup].length);
