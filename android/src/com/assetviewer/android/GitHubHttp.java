@@ -16,6 +16,7 @@ final class GitHubHttp implements GitHubLibrary.Transport {
         URL url = new URL(address); Map<String, String> headers = new HashMap<>(supplied);
         long deadline = System.nanoTime() + 10L * 60 * 1000 * 1000 * 1000;
         for (int redirects = 0; redirects <= 5; redirects++) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("下载已中断");
             validate(url);
             HttpURLConnection connection = (HttpURLConnection) url.openConnection();
             connection.setConnectTimeout(20000); connection.setReadTimeout(45000); connection.setInstanceFollowRedirects(false);
@@ -44,6 +45,7 @@ final class GitHubHttp implements GitHubLibrary.Transport {
                 try (InputStream input = connection.getInputStream()) {
                     byte[] buffer = new byte[64 * 1024]; int n;
                     while ((n = input.read(buffer)) != -1) {
+                        if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("下载已中断");
                         count += n;
                         if (count > limit) throw new IOException("GitHub 文件超过下载容量限制");
                         if (System.nanoTime() > deadline) throw new IOException("GitHub 下载超时，请重试");

@@ -27,8 +27,9 @@ function sources(dir) { return fs.readdirSync(dir, { withFileTypes: true }).flat
   });
   if (crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex') !== hash) throw new Error('JSON dependency checksum mismatch');
   run('javac', ['-encoding', 'UTF-8', '--release', '8', '-classpath', jar, '-d', output,
-    ...['OfflineLibrary', 'ModelImporter', 'GitHubLibrary', 'GitHubHttp'].map((name) => path.join(root, 'android/src/com/assetviewer/android', name + '.java')), ...sources(path.join(root, 'android/tests'))]);
+    ...['OfflineLibrary', 'ModelImporter', 'GitHubLibrary', 'GitHubHttp', 'DownloadQueue'].map((name) => path.join(root, 'android/src/com/assetviewer/android', name + '.java')), ...sources(path.join(root, 'android/tests'))]);
   run('java', ['-cp', [output, jar].join(path.delimiter), 'com.assetviewer.android.OfflineLibraryTest']);
   run('java', ['-cp', [output, jar].join(path.delimiter), 'com.assetviewer.android.GitHubLibraryTest']);
+  run('java', ['-cp', [output, jar].join(path.delimiter), 'com.assetviewer.android.DownloadQueueTest']);
   if (process.argv.includes('--live')) run('java', ['-cp', [output, jar].join(path.delimiter), 'com.assetviewer.android.GitHubLiveTest']);
 })().catch((error) => { console.error(error); process.exitCode = 1; });

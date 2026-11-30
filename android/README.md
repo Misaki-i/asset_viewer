@@ -37,7 +37,13 @@ Token 使用 Android Keystore 中不可导出的 AES-GCM 密钥加密；加密�
 
 「设置 → 通用 → 缓存管理」提供「清除全部缓存」，点击后必须确认才执行。会清除 GitHub 下载资源、全部模型缩略图、临时导入/预览缓存及 Android WebView 网络缓存，并关闭当前预览；保留已导入模型、仓库索引、加密 Token、收藏和设置。下载/导入/缩略图任务进行中时需先等待任务完成。
 
-Android 构建版本号已增至 5，继续使用同一个本地开发签名。可在之前的 APK 上覆盖安装，保留已有本地模型、收藏和设置。
+### 息屏与后台下载
+
+单模型下载和「下载全部模型」均由 `DownloadService` 原生前台服务执行。整批队列不依赖 WebView 的定时器、页面回调或 Activity 生命周期；下载期间持有有时限的 CPU 部分唤醒锁，完成后释放。通知栏显示当前模型和整批进度，支持「完成当前模型后停止」；Android 13+ 首次下载时申请通知权限，拒绝通知不会阻止服务启动。
+
+返回应用时通过原生状态恢复进度，队列状态保存在应用内部。系统终止进程后会显示中断，重新下载会复用已完成模型；未完成模型重新下载，不提供单文件断点续传。强制停止应用、断网、厂商省电限制以及 Android 15+ 对数据同步前台服务的后台时限仍可能中断下载。必要时在手机应用设置中允许后台运行。
+
+Android 构建版本号已增至 6，继续使用同一个本地开发签名。可在之前的 APK 上覆盖安装，保留已有本地模型、收藏和设置。
 
 ## 构建
 
@@ -70,7 +76,7 @@ npm run test:android:ui
 npm run test:android:github-live
 ```
 
-`test:android` 在 JVM 上运行实际的离线索引、导入和 GitHub 逻辑，Android 存储接口使用测试替身；GitHub 测试覆盖公开/私有鉴权、LFS 校验、引用资源、缓存隔离、离线重开和失败重试。首次运行从 Maven Central 下载带固定 SHA-256 校验的 JSON 测试依赖。该依赖仅用于测试，不进入 APK。
+`test:android` 在 JVM 上运行实际的离线索引、导入、GitHub 和下载队列逻辑，Android 存储接口使用测试替身；覆盖公开/私有鉴权、LFS 校验、引用资源、缓存隔离、离线重开和失败重试，以及无页面回调时整批继续、停止后续模型、失败后继续、进程重启中断状态和系统中断。首次运行从 Maven Central 下载带固定 SHA-256 校验的 JSON 测试依赖。该依赖仅用于测试，不进入 APK。
 
 `test:android:ui` 在桌面 Chromium 中以模拟原生桥接验证手机导航、GitHub 连接/下载准备/预览、凭据掩码、离线 Spine 4.2 渲染、动作面板和横竖屏布局。可通过 `CHROME_PATH` 指定 Chrome 路径，截图输出至 `android/build/`。此项验证不代替 Android 设备测试。
 
@@ -85,6 +91,7 @@ npm run test:android:github-live
 - `ModelImporter.java`：流式导入、ZIP 路径与容量限制。
 - `GitHubLibrary.java`、`GitHubHttp.java`：仓库扫描、固定提交下载、LFS 校验与模型缓存管理。
 - `AndroidTokenVault.java`：Android Keystore Token 加密。
+- `DownloadService.java`、`DownloadQueue.java`：前台下载服务、唤醒锁、通知与持久化原生队列。
 - `public/js/native-offline.js`、`public/css/android.css`：Android API 适配、手机导航、双指缩放与布局。
 - `scripts/build-apk.js`：同步前端资源、编译、打包、签名和验证。
 

@@ -262,6 +262,7 @@ final class GitHubLibrary {
         if (destination.length() > limit || destination.length() > FILE_LIMIT) throw new IOException("GitHub 文件超过下载容量限制");
     }
     JSONObject prepare(String id) throws Exception {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("下载已中断");
         JSONObject model = find(id), cached = completed(model);
         if (cached != null) return cached.getJSONObject("model").put("cached", true);
         JSONObject repo = repository(model.getString("githubRepoId")); String revision = model.getString("revision"), entry = model.getString("relPath");
@@ -293,6 +294,7 @@ final class GitHubLibrary {
             if (required.size() > 5000) throw new IOException("单个 GitHub 模型引用超过 5000 个文件");
             long bytes = 0; int done = 0; JSONArray manifest = new JSONArray();
             for (String file : required) {
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("下载已中断");
                 File target = OfflineLibrary.safe(staging, file);
                 progress.update(done, required.size(), bytes, file);
                 if (!target.exists()) download(repo, revision, file, target, MODEL_LIMIT - bytes);
@@ -300,6 +302,7 @@ final class GitHubLibrary {
                 manifest.put(new JSONObject().put("path", file).put("size", target.length())); done++;
                 progress.update(done, required.size(), bytes, file);
             }
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("下载已中断");
             model.put("cached", true).put("meta", new JSONObject().put("fileCount", manifest.length()).put("totalBytes", bytes));
             Files.write(new File(staging, ".complete.json").toPath(), new JSONObject().put("model", model).put("files", manifest).toString().getBytes(StandardCharsets.UTF_8));
             File destination = modelDirectory(model); destination.getParentFile().mkdirs();

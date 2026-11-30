@@ -6,6 +6,7 @@
   let sequence = 0;
   const originalFetch = window.fetch.bind(window);
   window.NativeOffline = {
+    backgroundDownloads: typeof native.backgroundDownloads === 'function' && native.backgroundDownloads(),
     resolve(id, reply) {
       const request = pending.get(id);
       if (!request) return;
@@ -76,7 +77,7 @@
     const body = options.body || (input instanceof Request && !['GET', 'HEAD'].includes(method.toUpperCase()) ? await input.clone().text() : '');
     return new Promise((resolve, reject) => {
       const id = String(++sequence);
-      const timeout = url.pathname.includes('/github/') || url.pathname.endsWith('/prefetch') ? 30 * 60 * 1000 : 120000;
+      const timeout = url.pathname.endsWith('/prefetch') ? 6 * 60 * 60 * 1000 : url.pathname.includes('/github/') ? 30 * 60 * 1000 : 120000;
       const timer = setTimeout(() => { pending.delete(id); reject(new Error('操作超时，请检查网络后重试。')); }, timeout);
       pending.set(id, { resolve, timer });
       try { native.request(id, url.pathname + url.search, method.toUpperCase(), body); }

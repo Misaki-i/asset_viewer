@@ -17,6 +17,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.zip.*;
+import java.lang.ref.WeakReference;
+import java.util.function.Consumer;
 
 /** Offline-capable host. GitHub networking stays in native code; storage uses system pickers. */
 public class MainActivity extends Activity {
@@ -24,17 +26,23 @@ public class MainActivity extends Activity {
     private static final int FILES = 10, TREE = 11, SAVE = 12;
     private WebView web;
     private OfflineLibrary library;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private ExecutorService worker;
+    private DownloadService.Runtime downloads;
+    private final Consumer<JSONObject> downloadListener = status -> {
+        event("android-download-state", status);
+        if (!status.optBoolean("running") || !status.optString("mode").equals("model")) return;
+        try { event("android-github-progress", new JSONObject().put("id", status.optString("currentId")).put("done", status.optInt("filesDone")).put("total", status.optInt("filesTotal")).put("bytes", status.optLong("bytes")).put("file", status.optString("file"))); }
+        catch (JSONException ignored) { }
+    };
     private byte[] pendingPng;
     private boolean importing, pickerOpen;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        library = new OfflineLibrary(this);
-        library.github.progress = (done, total, bytes, file) -> {
-            try { event("android-github-progress", new JSONObject().put("id", library.github.progressModel).put("done", done).put("total", total).put("bytes", bytes).put("file", file)); }
-            catch (JSONException ignored) { }
-        };
+        downloads = DownloadService.runtime(this);
+        library = downloads.library;
+        worker = downloads.worker;
+        downloads.listeners.add(downloadListener);
         web = new WebView(this);
         web.setBackgroundColor(0xffeef2f7);
         WebSettings settings = web.getSettings();
@@ -108,7 +116,29 @@ public class MainActivity extends Activity {
     private void message(String text) { runOnUiThread(() -> Toast.makeText(this, text, Toast.LENGTH_LONG).show()); }
 
     public class Bridge {
+        @JavascriptInterface public boolean backgroundDownloads() { return true; }
         @JavascriptInterface public void request(String id, String route, String method, String body) {
+            String path = Uri.parse(route).getPath();
+            WeakReference<MainActivity> activity = new WeakReference<>(MainActivity.this);
+            Consumer<String> replyToPage = reply -> {
+                MainActivity current = activity.get();
+                if (current != null) current.javascript("window.NativeOffline.resolve(" + JSONObject.quote(id) + "," + reply + ")");
+            };
+            if ("GET".equals(method) && "/api/github/download/status".equals(path)) { replyToPage.accept(downloads.status()); return; }
+            if ("POST".equals(method) && "/api/github/download/stop".equals(path)) { replyToPage.accept(downloads.stop()); return; }
+            if ("POST".equals(method) && ("/api/github/download/start".equals(path) || path.matches("/api/models/[^/]+/prefetch"))) {
+                try {
+                    boolean repository = path.equals("/api/github/download/start");
+                    String repoId = repository ? new JSONObject(body).getString("repoId") : "";
+                    String modelId = repository ? "" : Uri.decode(path.substring("/api/models/".length(), path.length() - "/prefetch".length()));
+                    runOnUiThread(() -> {
+                        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 30);
+                        downloads.start(MainActivity.this, repository ? "repository" : "model", repoId, modelId, replyToPage);
+                    });
+                } catch (Exception e) { replyToPage.accept(DownloadService.error(e.getMessage())); }
+                return;
+            }
             worker.execute(() -> {
                 String reply = library.request(route, method, body);
                 if ("/api/cache/clear-all".equals(route)) runOnUiThread(() -> { if (web != null) web.clearCache(true); });
@@ -230,6 +260,6 @@ public class MainActivity extends Activity {
         });
     }
     @Override protected void onPause() { super.onPause(); web.onPause(); }
-    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
-    @Override protected void onDestroy() { worker.shutdown(); if (web != null) { web.removeJavascriptInterface("AssetViewerAndroid"); web.destroy(); web = null; } super.onDestroy(); }
+    @Override protected void onResume() { super.onResume(); if (web != null) { web.onResume(); event("android-download-state", downloads.queue.snapshot()); } }
+    @Override protected void onDestroy() { if (downloads != null) downloads.listeners.remove(downloadListener); if (web != null) { web.removeJavascriptInterface("AssetViewerAndroid"); web.destroy(); web = null; } super.onDestroy(); }
 }

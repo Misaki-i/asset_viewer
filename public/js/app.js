@@ -2674,6 +2674,41 @@
     model.cached = true;
   }
 
+  let nativeDownloadTimer;
+  let nativeDownloadFinished;
+  function applyNativeDownloadStatus(status) {
+    if (status.mode !== 'repository') return;
+    repoDownload = { ...status, stop: status.stopRequested };
+    $('gh-download-progress').hidden = false;
+    $('gh-download-meter').max = Math.max(1, status.total);
+    $('gh-download-meter').value = status.processed;
+    $('gh-download-stop').hidden = !status.running;
+    $('gh-download-stop').disabled = Boolean(status.stopRequested);
+    $('btn-add-gh-repo').disabled = Boolean(status.running);
+    const summary = t('ghDownloadResult').replace('{done}', status.done).replace('{total}', status.total).replace('{failed}', status.failed.length);
+    $('gh-download-status').textContent = status.running
+      ? t('ghDownloadRunning').replace('{done}', status.processed).replace('{total}', status.total)
+      : summary;
+    $('gh-download-detail').textContent = status.running
+      ? [status.stopRequested ? t('ghDownloadStop') : '', status.currentName, status.filesTotal ? `${status.filesDone}/${status.filesTotal}` : '', status.file].filter(Boolean).join(' · ')
+      : [status.message, status.status === 'stopped' ? t('ghDownloadStopped') : '', ...status.failed].filter(Boolean).join('\n');
+    renderGitHubRepos();
+    clearTimeout(nativeDownloadTimer);
+    if (status.running && !document.hidden) nativeDownloadTimer = setTimeout(refreshNativeDownload, 1500);
+    if (!status.running && nativeDownloadFinished !== status.id) {
+      nativeDownloadFinished = status.id;
+      showToast(status.message || summary, status.failed.length || status.status === 'interrupted' ? 'error' : 'success');
+      void Promise.all([refreshGitHubStatus(), fetchLibrary(false)]);
+    }
+  }
+  async function refreshNativeDownload() {
+    if (!window.NativeOffline?.backgroundDownloads) return;
+    try {
+      const response = await fetch('/api/github/download/status');
+      if (response.ok) applyNativeDownloadStatus(await response.json());
+    } catch (error) { console.warn('读取后台下载状态失败', error); }
+  }
+
   async function downloadGitHubRepository(repo) {
     if (repoDownload?.running || repoDownloadPromptPending) return;
     const models = state.libraryModels.filter((model) => model.source === 'github' && model.githubRepoId === repo.id);
@@ -2689,6 +2724,13 @@
       });
     } finally { repoDownloadPromptPending = false; }
     if (!confirmed) return;
+    if (window.NativeOffline?.backgroundDownloads) {
+      const response = await fetch('/api/github/download/start', { method: 'POST', body: JSON.stringify({ repoId: repo.id }) });
+      const status = await response.json();
+      if (!response.ok) throw new Error(status.error || '无法启动后台下载');
+      applyNativeDownloadStatus(status);
+      return;
+    }
     const batch = { running: true, stop: false, done: 0, failed: [], currentId: null };
     repoDownload = batch;
     $('gh-download-progress').hidden = false;
@@ -2845,7 +2887,7 @@
     } catch (err) {
       showToast(err.message || '连接失败', 'error');
     } finally {
-      btn.disabled = false;
+      btn.disabled = Boolean(repoDownload?.running);
       setLoading(false);
     }
   }
@@ -3224,6 +3266,10 @@
     });
     $('gh-download-stop').addEventListener('click', () => {
       if (!repoDownload?.running) return;
+      if (window.NativeOffline?.backgroundDownloads) {
+        void fetch('/api/github/download/stop', { method: 'POST' }).then((response) => response.json()).then(applyNativeDownloadStatus).catch((error) => showToast(error.message, 'error'));
+        return;
+      }
       repoDownload.stop = true;
       $('gh-download-stop').disabled = true;
       $('gh-download-detail').textContent = t('ghDownloadStop');
@@ -3670,6 +3716,9 @@
     initQuickPanelInteractions();
     applyLayoutAndSettingsUI();
     if (window.NativeOffline) {
+      window.addEventListener('android-download-state', ({ detail }) => applyNativeDownloadStatus(detail));
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshNativeDownload(); });
+      void refreshNativeDownload();
       window.NativeOffline.bindGestures(live2dCanvas, live2dEngine);
       window.NativeOffline.bindGestures(spineCanvas, spineEngine);
       window.addEventListener('android-github-progress', ({ detail }) => {

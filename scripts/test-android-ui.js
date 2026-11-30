@@ -18,7 +18,12 @@ const bridge = `(() => {
   window.AssetViewerAndroid = {
     request(id,route,method,body) {
       let result=state, status=200;
-      if(route==='/api/github/repos' && method==='POST') {
+      if(route==='/api/github/download/start') {
+        window.__nativeStarts=(window.__nativeStarts||0)+1;
+        result=window.__nativeDownload={id:'native-batch',mode:'repository',repoId:JSON.parse(body).repoId,running:true,status:'downloading',total:2,processed:0,done:0,failed:[],currentId:'qa-github',currentName:'GitHub Spine test',file:'square.png',filesDone:1,filesTotal:3,bytes:100,stopRequested:false};
+      } else if(route==='/api/github/download/status') result=window.__nativeDownload||{};
+      else if(route==='/api/github/download/stop') {window.__nativeStops=(window.__nativeStops||0)+1;window.__nativeDownload.stopRequested=true;result=window.__nativeDownload;}
+      else if(route==='/api/github/repos' && method==='POST') {
         const privateRepo=Boolean(JSON.parse(body).token);
         state.githubRepos=[{id:'qa-repo',owner:'fixture',repo:'models',branch:'main',subPath:'',hasToken:privateRepo,tokenPreview:privateRepo?'••••••••':'',isPrivate:privateRepo,modelCount:1}];
         if(!state.models.some(m=>m.id===githubModel.id))state.models.push(githubModel);
@@ -124,6 +129,18 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   await evaluate("document.getElementById('gh-download-stop').click(); window.__holdBulk=false; window.__releaseBulk()");
   for (let i = 0; i < 50 && !await evaluate("!document.getElementById('btn-add-gh-repo').disabled"); i++) await pause(100);
   check(await evaluate("window.__bulkCalls === window.__callsBeforeStop+1 && document.getElementById('gh-download-detail').textContent.includes('已停止')"), 'Stop should finish the current model and skip the remaining models');
+  await evaluate("window.NativeOffline.backgroundDownloads=true; window.__bulkBeforeNative=window.__bulkCalls; document.querySelector('[data-act=download]').click(); document.getElementById('btn-confirm-ok').click()");
+  for (let i = 0; i < 50 && !await evaluate("window.__nativeStarts===1"); i++) await pause(100);
+  check(await evaluate("window.__nativeStarts===1 && window.__bulkCalls===window.__bulkBeforeNative && document.getElementById('btn-add-gh-repo').disabled"), 'Native queue must start once without a page-managed per-model loop');
+  await evaluate("window.__nativeDownload.processed=1; window.__nativeDownload.done=1; window.__nativeDownload.currentName='Second GitHub model'; document.dispatchEvent(new Event('visibilitychange'))");
+  for (let i = 0; i < 50 && !await evaluate("document.getElementById('gh-download-meter').value===1"); i++) await pause(100);
+  check(await evaluate("document.getElementById('gh-download-detail').textContent.includes('Second GitHub model')"), 'Returning to page must recover native progress without previous callbacks');
+  await evaluate("document.getElementById('gh-download-stop').click()");
+  for (let i = 0; i < 50 && !await evaluate("window.__nativeStops===1"); i++) await pause(100);
+  check(await evaluate("window.__nativeStops===1 && document.getElementById('gh-download-stop').disabled"), 'Stop action must reach native queue');
+  await evaluate("window.__nativeDownload.running=false; window.__nativeDownload.status='stopped'; window.dispatchEvent(new CustomEvent('android-download-state',{detail:window.__nativeDownload}))");
+  for (let i = 0; i < 50 && !await evaluate("!document.getElementById('btn-add-gh-repo').disabled"); i++) await pause(100);
+  check(await evaluate("document.getElementById('gh-download-stop').hidden && document.getElementById('gh-download-detail').textContent.includes('已停止')"), 'Native terminal event must restore controls');
   await evaluate("document.getElementById('btn-close-settings').click()");
   await evaluate("document.querySelector('.android-nav [data-panel=stage]').click()");
   await evaluate("document.getElementById('toast-stack').replaceChildren()");
@@ -154,5 +171,5 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   for (let i = 0; i < 50 && !await evaluate("window.__cacheClearCalls === 1 && !document.getElementById('btn-clear-all-cache').disabled"); i++) await pause(100);
   check(await evaluate("window.__cacheClearCalls === 1 && document.getElementById('stage-toolbar').hidden && document.getElementById('gh-repos-list').textContent.includes('fixture/models')"), 'Confirmed cache clear must close preview and preserve repositories');
   check(!errors.length, 'Browser errors: ' + errors.join('\n'));
-  console.log('Android UI smoke test passed: public/private download prompts, decline/confirm, failure reporting, stop-after-current, GitHub preview, credential masking, offline rendering and mobile layout.');
+  console.log('Android UI smoke test passed: native background queue start/foreground recovery/stop/completion, public/private download prompts, failure reporting, GitHub preview, credential masking, offline rendering and mobile layout.');
 })().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => { ws?.close(); browser?.kill(); server.close(); });
