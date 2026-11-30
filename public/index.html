@@ -563,6 +563,11 @@
                 <span class="switch-track"></span>
               </label>
             </div>
+            <div class="setting-group">
+              <div class="setting-group-title" data-i18n="allCacheTitle">缓存管理</div>
+              <p class="setting-desc" data-i18n="allCacheDescription">清除 GitHub 下载资源、模型缩略图和临时预览缓存，保留已导入模型、仓库配置、Token、收藏及设置。</p>
+              <button class="btn btn-outline" id="btn-clear-all-cache" type="button" data-i18n="clearAllCache">清除全部缓存</button>
+            </div>
           </div>
 
           <!-- Tab 2: Display & Interaction -->
@@ -658,6 +663,12 @@
             <div class="setting-group">
               <div class="setting-group-title" data-i18n="ghReposTitle">已连接的仓库</div>
               <div class="gh-repos-list" id="gh-repos-list"></div>
+              <div id="gh-download-progress" class="gh-download-progress" hidden role="status" aria-live="polite">
+                <div id="gh-download-status"></div>
+                <progress id="gh-download-meter" max="1" value="0" style="width:100%"></progress>
+                <div id="gh-download-detail" class="setting-desc"></div>
+                <button id="gh-download-stop" class="btn btn-outline" type="button" data-i18n="ghDownloadStop">完成当前模型后停止</button>
+              </div>
             </div>
 
             <div class="setting-group">

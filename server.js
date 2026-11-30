@@ -5,6 +5,7 @@ const multer = require('multer');
 const AdmZip = require('adm-zip');
 const { scanDirectoryRoot, listModelFiles } = require('./lib/scanner');
 const { cleanLive2DMotionNames } = require('./lib/live2d-motion-names');
+const { collectModelReferences } = require('./lib/github-model-references');
 const { validateRemoteUrl, scanRemoteUrl } = require('./lib/remote');
 const { httpGet, detectSystemProxyUrl } = require('./lib/net');
 const { parseUnityFS } = require('./lib/unityfs/parser');
@@ -367,6 +368,7 @@ function createApp(options = {}) {
     if (Array.isArray(model.filesManifest) && model.filesManifest.length > 0) {
       candidateItems = model.filesManifest
         .filter((f) => {
+          if (req.query.all === '1') return true;
           const lower = f.name.toLowerCase();
           if (model.engine === 'live2d') {
             // Skip motions, expressions, and audio during initial prefetch (loaded lazily on demand)
@@ -380,6 +382,25 @@ function createApp(options = {}) {
         .map((f) => ({ rel: `${dirPrefix}${f.relPath}`, name: f.name, size: f.size || 0 }));
     } else if (model.relPath) {
       candidateItems = [{ rel: model.relPath, name: model.relPath.split('/').pop(), size: 0 }];
+    }
+
+    if (req.query.all === '1') {
+      try {
+        let references;
+        if (model.engine === 'live2d') {
+          const { filePath } = await fetchGitHubFileCached(repoConfig, model.relPath, GH_CACHE_DIR);
+          references = collectModelReferences(model, { settings: JSON.parse(fs.readFileSync(filePath, 'utf8')) });
+        } else {
+          const atlasPath = model.relAtlasPath || decodeURIComponent(model.atlasUrl.split(`/gh-raw/${encodeURIComponent(model.githubRepoId)}/`)[1] || '');
+          const { filePath } = await fetchGitHubFileCached(repoConfig, atlasPath, GH_CACHE_DIR);
+          references = collectModelReferences(model, { atlasText: fs.readFileSync(filePath, 'utf8') });
+        }
+        const items = new Map(candidateItems.map((item) => [item.rel, item]));
+        for (const rel of references) if (!items.has(rel)) items.set(rel, { rel, name: rel.split('/').pop(), size: 0 });
+        candidateItems = [...items.values()];
+      } catch (error) {
+        return res.status(400).json({ error: error.message || '读取完整模型资源清单失败' });
+      }
     }
 
     res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
@@ -745,6 +766,22 @@ function createApp(options = {}) {
       ok: true,
       cache: getCacheStats(GH_CACHE_DIR),
     });
+  });
+
+  app.post('/api/cache/clear-all', (req, res) => {
+    try {
+      clearCache(GH_CACHE_DIR);
+      fs.rmSync(THUMBS_DIR, { recursive: true, force: true });
+      fs.mkdirSync(THUMBS_DIR, { recursive: true });
+      unitySession.bundles = [];
+      unitySession.assets = [];
+      unitySession.assetById.clear();
+      unitySession.hierarchy = [];
+      unitySession.detectedModels = [];
+      return res.json({ ok: true, models: listPublicModels(), cache: getCacheStats(GH_CACHE_DIR) });
+    } catch (error) {
+      return res.status(500).json({ error: error.message || '清除缓存失败，请重试' });
+    }
   });
 
   // API: Clear local disk cache for a single GitHub model

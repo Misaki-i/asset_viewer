@@ -1,0 +1,91 @@
+# Android 独立离线版
+
+Android 8.0（API 26）及以上，设备需要可用的 Android System WebView 与 OpenGL ES 2.0。
+
+本版本使用原生 Android WebView 容器，复用桌面版前端与随仓库提供的 Live2D / Spine 运行时。文件、模型索引、收藏、缩略图、GitHub 接入和截图保存由 Java 本地层提供；不运行 Node.js、Electron 或 Python，不需要电脑服务。申请网络权限用于原生 GitHub 请求，WebView 自身的远程页面和任意网络请求仍被禁用。
+
+## 使用
+
+安装 `dist/AssetViewer-1.0.0-android-offline-debug.apk` 后，打开「资源库 / 导入」：
+
+- **选择目录**：通过系统文件选择器导入完整模型目录，保留文件相对路径。Android 系统可能限制部分目录的选择。
+- **选择文件**：优先选择保留原始目录结构的 ZIP。也支持多选文件；多选时系统只能提供文件名，带子目录的模型请使用目录或 ZIP 导入。
+- 支持 Live2D Cubism 2 / 3 / 4 / 5 入口与 Spine 3.8 / 4.0 / 4.1 / 4.2 的 JSON、SKEL、SKEL.BYTES 及 ATLAS / ATLAS.TXT 组合。
+- 模型文件复制到应用内部存储，原始文件不变。关闭应用后模型、收藏与缩略图保留；卸载应用会删除内部离线库。
+- 单指拖动、双指缩放、双击还原视图；「动作 / 参数」查看动作、皮肤及参数。截图工具通过系统保存对话框导出 PNG。
+- Android 界面采用 16px 主文字、14px 说明文字及至少 44px 的主要按钮/输入框触摸高度；设置页使用横向标签，适配手机窄屏。桌面版字号不变。
+- 「移除」默认隐藏，设置 → 本地目录中可恢复。永久删除会在同一导入包的全部模型均已移除时释放整个包，避免损坏共享贴图。
+
+单次最多 5000 个文件，单文件最多 250 MB，复制/解压后合计最多 512 MB。采用流式复制与 ZIP 解压，拒绝越界路径、重复文件及超限导入；导入完成且识别到模型后才发布到离线库。
+
+本版本不包含内置示例模型，首次启动可导入自己的模型，或连接 GitHub 仓库。任意 URL 扫描、UnityFS 解包、Python 批量整理和动作文件重命名尚未移植，Android 界面隐藏这些入口。
+
+## GitHub 接入与离线缓存
+
+在「设置 → GitHub 私有库」或模型入口中的「GitHub 私有库」连接仓库：
+
+1. 输入 `owner/repo`、仓库 HTTPS 链接或 `/tree/分支/子目录` 链接。分支留空时使用仓库默认分支，支持指定子目录；分支名包含 `/` 时请在分支栏填完整分支名。
+2. 公开仓库无需 Token；私有仓库使用具有该仓库 **Contents: Read-only** 权限的 Fine-grained PAT。
+3. 扫描会保存模型索引。选择一个模型后，应用下载其全部引用资源，包括 Live2D 的动作、表情、物理和音频，或 Spine 的骨骼、图集和所有图集贴图。单模型最多 5000 个引用文件、单文件 250 MB、合计 512 MB。
+   连接公开库或 Token 私有库成功后，会弹窗询问是否一次性下载该仓库的全部模型。选择「按需下载」仅保存索引；选择「下载全部模型」显示进度，可在当前模型完成后停止。失败模型会列出原因，可用仓库卡片中的「下载全部模型」重新尝试，已完成的缓存会复用。
+4. Git LFS 文件通过 Batch API 下载并校验 SHA-256 与长度；公开仓库的 Batch API 不可用时尝试 GitHub media 地址。
+5. 模型完整下载后才标记为「已缓存」。已缓存模型和仓库索引在重启、断网时仍可使用。下载失败不发布部分缓存，可联网后重试。
+
+Token 使用 Android Keystore 中不可导出的 AES-GCM 密钥加密；加密配置保存在应用内部的 `github-state.json`，前端仅获得掩码。不会将仓库 PAT 自动转发至 LFS 对象 CDN；HTTPS 重定向跨域时移除认证头。
+
+缓存按模型隔离，支持模型缓存清理、仓库缓存清理、全部缓存清理和移除仓库。清理某模型不删除其他模型的资源；清理后再次打开需联网下载。仓库索引固定到扫描时的提交，重新扫描到新提交后需重新下载对应版本。删除仓库还会清理该仓库已不在最新索引中的旧模型缓存。
+
+「设置 → 通用 → 缓存管理」提供「清除全部缓存」，点击后必须确认才执行。会清除 GitHub 下载资源、全部模型缩略图、临时导入/预览缓存及 Android WebView 网络缓存，并关闭当前预览；保留已导入模型、仓库索引、加密 Token、收藏和设置。下载/导入/缩略图任务进行中时需先等待任务完成。
+
+Android 构建版本号已增至 5，继续使用同一个本地开发签名。可在之前的 APK 上覆盖安装，保留已有本地模型、收藏和设置。
+
+## 构建
+
+所需工具：Node.js、JDK 17 或更新版本（可使用 Android Studio 的 JBR）、Android SDK Platform 36、Android SDK Build Tools 36.0.0 或更新版本。不依赖 Gradle、Capacitor 或 npm 依赖安装；通过官方 `aapt2`、`javac`、`D8`、`zipalign`、`apksigner` 构建。
+
+PowerShell 示例：
+
+```powershell
+$env:JAVA_HOME = 'D:\Program Files\Android\Android Studio\jbr'
+$env:ANDROID_SDK_ROOT = 'D:\Android\Sdk'
+npm run build:apk
+```
+
+输出：`dist/AssetViewer-1.0.0-android-offline-debug.apk`。安装包具有有效的 APK v2/v3 签名，适合直接安装测试；默认使用自动生成的本地开发密钥 `android/debug.keystore`。保留该密钥才能对已安装的开发版进行覆盖升级。密钥、构建缓存和 APK 已加入 Git 忽略。
+
+正式签名使用自有密钥，在环境变量中设置 `APK_KEYSTORE`、`APK_KEY_ALIAS`、`APK_STORE_PASSWORD`，必要时设置 `APK_KEY_PASSWORD`，然后执行：
+
+```powershell
+npm run build:apk:release
+```
+
+密码通过进程环境传给签名工具，不写入源码。开发版和正式版使用不同证书时不能覆盖安装。此构建链生成 APK，不生成 Google Play 的 AAB。
+
+## 验证
+
+```powershell
+npm run test:android
+npm run test:android:ui
+# 可选：真实公开仓库的只读扫描、下载和断网重开验证
+npm run test:android:github-live
+```
+
+`test:android` 在 JVM 上运行实际的离线索引、导入和 GitHub 逻辑，Android 存储接口使用测试替身；GitHub 测试覆盖公开/私有鉴权、LFS 校验、引用资源、缓存隔离、离线重开和失败重试。首次运行从 Maven Central 下载带固定 SHA-256 校验的 JSON 测试依赖。该依赖仅用于测试，不进入 APK。
+
+`test:android:ui` 在桌面 Chromium 中以模拟原生桥接验证手机导航、GitHub 连接/下载准备/预览、凭据掩码、离线 Spine 4.2 渲染、动作面板和横竖屏布局。可通过 `CHROME_PATH` 指定 Chrome 路径，截图输出至 `android/build/`。此项验证不代替 Android 设备测试。
+
+`test:android:github-live` 使用生产 HTTPS 下载实现，只读扫描官方 `EsotericSoftware/spine-runtimes` 的 `4.2` 分支，下载一个 Spineboy 模型，再禁止联网验证缓存重开；测试结束会清除其临时目录，不写入应用用户数据。
+
+本次已通过 APK 编译、签名和对齐检查、JVM 离线库/GitHub 测试、真实公开仓库下载与离线重开及 Chromium 界面测试。私有仓库和 LFS 使用测试服务响应验证，未使用用户私有凭据。当前未连接 Android 设备，Android Keystore、系统选择器、实际设备上的 Live2D/Spine 渲染、网络、后台恢复和截图保存仍需真机验收。
+
+## 源码
+
+- `android/src/com/assetviewer/android/MainActivity.java`：离线 WebView、异步原生桥接、系统目录/文件选择、截图保存。
+- `OfflineLibrary.java`：模型扫描、本地资源 API、收藏、隐藏恢复和共享文件保护。
+- `ModelImporter.java`：流式导入、ZIP 路径与容量限制。
+- `GitHubLibrary.java`、`GitHubHttp.java`：仓库扫描、固定提交下载、LFS 校验与模型缓存管理。
+- `AndroidTokenVault.java`：Android Keystore Token 加密。
+- `public/js/native-offline.js`、`public/css/android.css`：Android API 适配、手机导航、双指缩放与布局。
+- `scripts/build-apk.js`：同步前端资源、编译、打包、签名和验证。
+
+Android 使用的前端副本由构建脚本自动生成到 `android/build/package/assets/public/`，无需手动复制。桌面入口和现有 Electron 打包命令保持可用。

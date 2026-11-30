@@ -2579,6 +2579,18 @@ body.web-fullscreen .stage-card {
 .mt-12 { margin-top: 12px; }
 
 /* Shortcuts */
+.gh-download-progress {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--accent-border);
+  border-radius: 10px;
+  background: var(--accent-soft);
+  overflow-wrap: anywhere;
+}
+.gh-download-progress .setting-desc { white-space: pre-line; max-height: 160px; overflow-y: auto; }
+.gh-repo-actions { flex-wrap: wrap; }
+
+/* Shortcuts */
 .shortcut-list {
   display: flex;
   flex-direction: column;

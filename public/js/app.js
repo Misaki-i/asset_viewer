@@ -33,6 +33,11 @@
   }
 
   const prefs = loadPrefs();
+  if (window.NativeOffline) {
+    prefs.persistUpload = true;
+    prefs.renderScale = Math.min(prefs.renderScale, 1.5);
+    if (prefs.mode === 'unityfs') prefs.mode = 'viewer';
+  }
   let batchState = null;
   let batchRequest = false;
   let batchError = null;
@@ -40,6 +45,9 @@
   let batchVersion = 0;
   let bundlePreviewLimit = null;
   let uploadLimits;
+  let repoDownload = null;
+  let repoDownloadPromptPending = false;
+  let clearingAllCache = false;
   function savePrefs() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
   }
@@ -1223,6 +1231,7 @@
   }
 
   async function startBackgroundMotionPrefetch(model, seq) {
+    if (window.NativeOffline) return; // Android downloads all referenced motions before reporting cached.
     stopBackgroundMotionPrefetch();
     if (!model || model.source !== 'github' || model.engine !== 'live2d') return;
     const ctrl = new AbortController();
@@ -1306,6 +1315,13 @@
 
   async function prefetchGitHubModel(model, seq) {
     if (!model || model.source !== 'github') return { ok: true, failedFiles: [], succeeded: 0, total: 0 };
+    if (window.NativeOffline) {
+      const response = await fetch(`/api/models/${encodeURIComponent(model.id)}/prefetch`, { method: 'POST' });
+      const data = await response.json();
+      if (!response.ok || !data.model) throw new Error(data.error || 'GitHub 模型下载失败，请检查网络后重试');
+      if (seq === state.loadSeq) Object.assign(model, data.model);
+      return { ok: true, failedFiles: [], succeeded: 1, total: 1 };
+    }
     const result = { ok: true, failedFiles: [], succeeded: 0, total: 0 };
     try {
       const res = await fetch(`/api/models/${encodeURIComponent(model.id)}/prefetch`, { method: 'POST' });
@@ -1399,6 +1415,7 @@
   }
 
   async function loadModel(model, { refreshEntry = false } = {}) {
+    if (clearingAllCache) return;
     const seq = ++state.loadSeq;
     stopBackgroundMotionPrefetch();
     let lastPrefetchError = '';
@@ -2416,6 +2433,7 @@
 
   // Upload / Drop / Local File Parsing
   function uploadModelFiles(files) {
+    if (window.NativeOffline) return Promise.reject(new Error('请使用「选择目录」或「选择文件」导入本机模型。'));
     const form = new FormData();
     for (const file of files) {
       form.append('files', file, file.name);
@@ -2598,6 +2616,9 @@
     document.querySelectorAll('.settings-pane').forEach((p) => {
       p.hidden = p.dataset.pane !== tab;
     });
+    if (window.NativeOffline) {
+      document.querySelector('#settings-nav .active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
     if (tab === 'github') {
       refreshGitHubStatus();
     }
@@ -2614,6 +2635,97 @@
       }
     } catch {
       // ignore
+    }
+  }
+
+  async function downloadCompleteGitHubModel(model, report) {
+    const response = await fetch(`/api/models/${encodeURIComponent(model.id)}/prefetch?all=1`, { method: 'POST' });
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.error || `HTTP ${response.status}`);
+    }
+    if (window.NativeOffline) {
+      const data = await response.json();
+      if (!data.model?.cached) throw new Error('模型下载未完成');
+      Object.assign(model, data.model);
+      return;
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '', completed = null;
+    const consume = (line) => {
+      if (!line.trim()) return;
+      const event = JSON.parse(line);
+      report(event.file || '', event.done || 0, event.total || 0);
+      if (event.type === 'done') completed = event;
+    };
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n'); buffer = lines.pop();
+        lines.forEach(consume);
+      }
+      buffer += decoder.decode(); consume(buffer);
+    } finally { reader.releaseLock(); }
+    if (!completed) throw new Error('下载连接已中断，请重试');
+    if (completed.failedFiles?.length || completed.failed) throw new Error(completed.failedFiles?.join('; ') || '部分资源下载失败');
+    model.cached = true;
+  }
+
+  async function downloadGitHubRepository(repo) {
+    if (repoDownload?.running || repoDownloadPromptPending) return;
+    const models = state.libraryModels.filter((model) => model.source === 'github' && model.githubRepoId === repo.id);
+    if (!models.length) return;
+    repoDownloadPromptPending = true;
+    let confirmed;
+    try {
+      confirmed = await openConfirmDialog({
+        title: t('ghDownloadAll'),
+        message: t('ghDownloadPrompt').replace('{repo}', `${repo.owner}/${repo.repo}`).replace('{count}', models.length),
+        confirmText: t('ghDownloadAll'),
+        cancelText: t('ghDownloadLater'),
+      });
+    } finally { repoDownloadPromptPending = false; }
+    if (!confirmed) return;
+    const batch = { running: true, stop: false, done: 0, failed: [], currentId: null };
+    repoDownload = batch;
+    $('gh-download-progress').hidden = false;
+    $('gh-download-progress').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    $('gh-download-stop').hidden = false;
+    $('gh-download-stop').disabled = false;
+    $('gh-download-meter').max = models.length;
+    $('gh-download-meter').value = 0;
+    $('gh-download-detail').textContent = '';
+    $('btn-add-gh-repo').disabled = true;
+    renderGitHubRepos();
+    try {
+      for (const model of models) {
+        if (batch.stop) break;
+        batch.currentId = model.id;
+        $('gh-download-status').textContent = t('ghDownloadRunning').replace('{done}', batch.done + batch.failed.length).replace('{total}', models.length);
+        $('gh-download-detail').textContent = model.name;
+        try {
+          await downloadCompleteGitHubModel(model, (file, done, total) => {
+            $('gh-download-detail').textContent = `${model.name} · ${done}/${total} · ${file}`;
+          });
+          batch.done++;
+        } catch (error) { batch.failed.push(`${model.name}: ${error.message}`); }
+        $('gh-download-meter').value = batch.done + batch.failed.length;
+        renderModelLists();
+      }
+    } finally {
+      batch.running = false;
+      batch.currentId = null;
+      $('gh-download-stop').hidden = true;
+      $('btn-add-gh-repo').disabled = false;
+      await refreshGitHubStatus();
+      await fetchLibrary(false);
+      const summary = t('ghDownloadResult').replace('{done}', batch.done).replace('{total}', models.length).replace('{failed}', batch.failed.length);
+      $('gh-download-status').textContent = summary;
+      $('gh-download-detail').textContent = [batch.stop ? t('ghDownloadStopped') : '', ...batch.failed].filter(Boolean).join('\n');
+      showToast(summary, batch.failed.length ? 'error' : 'success');
     }
   }
 
@@ -2650,9 +2762,13 @@
         </div>
         <div class="gh-repo-actions">
           <button class="btn-mini-outline" data-act="rescan" type="button">重扫</button>
+          <button class="btn-mini-outline" data-act="download" type="button">${escapeHtml(t('ghDownloadAll'))}</button>
           <button class="btn-mini-outline" data-act="delete" style="color:var(--danger);" type="button">移除</button>
         </div>
       `;
+
+      card.querySelectorAll('button').forEach((button) => { button.disabled = Boolean(repoDownload?.running); });
+      card.querySelector('[data-act="download"]').addEventListener('click', () => void downloadGitHubRepository(r));
 
       card.querySelector('[data-act="rescan"]').addEventListener('click', async () => {
         setLoading(true, `正在扫描 GitHub: ${r.owner}/${r.repo}...`);
@@ -2692,6 +2808,7 @@
   }
 
   async function handleAddGitHubRepo() {
+    if (repoDownload?.running || repoDownloadPromptPending) return;
     const repo = $('gh-repo-input').value.trim();
     const branch = $('gh-branch-input').value.trim();
     const subPath = $('gh-subpath-input').value.trim();
@@ -2723,6 +2840,8 @@
       renderGitHubRepos();
       renderModelLists();
       showToast(`已连接 ${data.repo.owner}/${data.repo.repo}，发现 ${data.discoveredCount} 个模型`, 'success');
+      setLoading(false);
+      await downloadGitHubRepository(data.repo);
     } catch (err) {
       showToast(err.message || '连接失败', 'error');
     } finally {
@@ -2872,6 +2991,7 @@
   }
 
   async function saveModelThumbnail(model, mode = 'auto', silent = false) {
+    if (clearingAllCache) return false;
     if (!model || !model.id || model.source === 'memory') return false;
     const dataUrl = captureModelThumbnailDataUrl(mode);
     if (!dataUrl) {
@@ -2964,6 +3084,10 @@
       : spineEngine.capturePng(bg);
     if (!dataUrl) {
       showToast('截图导出失败', 'error');
+      return;
+    }
+    if (window.NativeOffline) {
+      window.NativeOffline.savePng(`${state.activeModel.name}_${Date.now()}.png`, dataUrl);
       return;
     }
     const a = document.createElement('a');
@@ -3063,6 +3187,47 @@
 
   // Event wiring
   function bindUI() {
+    $('btn-clear-all-cache').addEventListener('click', async () => {
+      if (clearingAllCache) return;
+      if (repoDownload?.running || repoDownloadPromptPending || state.batchThumbRunning || !$('stage-loading').hidden) {
+        showToast(t('clearAllCacheBusy')); return;
+      }
+      const confirmed = await openConfirmDialog({
+        title: t('clearAllCache'), message: t('clearAllCachePrompt'),
+        confirmText: t('clearAllCache'), cancelText: t('clearAllCacheCancel'),
+      });
+      if (!confirmed) return;
+      if (repoDownload?.running || state.batchThumbRunning || !$('stage-loading').hidden) {
+        showToast(t('clearAllCacheBusy')); return;
+      }
+      clearingAllCache = true;
+      $('btn-clear-all-cache').disabled = true;
+      ++state.loadSeq;
+      unloadCurrentModel();
+      try {
+        const response = await fetch('/api/cache/clear-all', { method: 'POST' });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || '清除缓存失败');
+        state.sessionModels.forEach((model) => { delete model.thumbUrl; });
+        state.ghAssetRev = Date.now().toString(36);
+        applyUnityFSData({});
+        await fetchLibrary(false);
+        await refreshGitHubStatus();
+        $('gh-download-progress').hidden = true;
+        showToast(t('clearAllCacheDone'), 'success');
+      } catch (error) {
+        showToast(error.message || '清除缓存失败', 'error');
+      } finally {
+        clearingAllCache = false;
+        $('btn-clear-all-cache').disabled = false;
+      }
+    });
+    $('gh-download-stop').addEventListener('click', () => {
+      if (!repoDownload?.running) return;
+      repoDownload.stop = true;
+      $('gh-download-stop').disabled = true;
+      $('gh-download-detail').textContent = t('ghDownloadStop');
+    });
     // Mode switcher dropdown
     $('mode-switcher-btn').addEventListener('click', (e) => {
       e.stopPropagation();
@@ -3504,6 +3669,33 @@
     bindUI();
     initQuickPanelInteractions();
     applyLayoutAndSettingsUI();
+    if (window.NativeOffline) {
+      window.NativeOffline.bindGestures(live2dCanvas, live2dEngine);
+      window.NativeOffline.bindGestures(spineCanvas, spineEngine);
+      window.addEventListener('android-github-progress', ({ detail }) => {
+        if (repoDownload?.running && repoDownload.currentId === detail.id) {
+          $('gh-download-detail').textContent = `${detail.done}/${detail.total} · ${detail.file} · ${formatBytes(detail.bytes)}`;
+          return;
+        }
+        if (state.activeModel?.id !== detail.id) return;
+        setLoading(true, `正在下载离线资源 (${detail.done}/${detail.total})`, {
+          pct: detail.total ? detail.done / detail.total * 100 : 0,
+          detail: `${detail.file} · ${formatBytes(detail.bytes)}`,
+        });
+      });
+      window.addEventListener('offline-import-start', () => setLoading(true, '正在导入到本机离线库…'));
+      window.addEventListener('offline-import-done', async ({ detail }) => {
+        setLoading(false);
+        if (detail.error) { showToast(detail.error, 'error'); return; }
+        await fetchLibrary(false);
+        const added = detail.added || [];
+        showToast(`已保存 ${added.length} 个离线模型`, 'success');
+        if (added.length) {
+          document.querySelector('.android-nav [data-panel="stage"]')?.click();
+          await loadModel(added[0]);
+        }
+      });
+    }
     if (prefs.mode === 'unityfs') void pollBundleBatch();
     await fetchLibrary(false);
   }

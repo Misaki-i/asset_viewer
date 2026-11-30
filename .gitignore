@@ -3,6 +3,9 @@ node_modules/
 
 # Electron build outputs (upload .dmg / .exe to GitHub Releases instead)
 dist/
+android/build/
+android/*.keystore
+android/local.properties
 
 # Local user data & models
 data/

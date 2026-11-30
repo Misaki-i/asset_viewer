@@ -1,0 +1,235 @@
+package com.assetviewer.android;
+
+import android.app.*;
+import android.os.*;
+import android.content.*;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
+import android.util.Base64;
+import android.webkit.*;
+import android.view.*;
+import android.widget.Toast;
+import org.json.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.zip.*;
+
+/** Offline-capable host. GitHub networking stays in native code; storage uses system pickers. */
+public class MainActivity extends Activity {
+    private static final String HOST = "assetviewer.local";
+    private static final int FILES = 10, TREE = 11, SAVE = 12;
+    private WebView web;
+    private OfflineLibrary library;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private byte[] pendingPng;
+    private boolean importing, pickerOpen;
+
+    @Override public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        library = new OfflineLibrary(this);
+        library.github.progress = (done, total, bytes, file) -> {
+            try { event("android-github-progress", new JSONObject().put("id", library.github.progressModel).put("done", done).put("total", total).put("bytes", bytes).put("file", file)); }
+            catch (JSONException ignored) { }
+        };
+        web = new WebView(this);
+        web.setBackgroundColor(0xffeef2f7);
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setBlockNetworkLoads(true);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        web.addJavascriptInterface(new Bridge(), "AssetViewerAndroid");
+        web.setWebChromeClient(new WebChromeClient());
+        web.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return true; }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                Uri u = r.getUrl();
+                if (!"https".equals(u.getScheme()) || !HOST.equals(u.getHost())) return response(403, "text/plain", null);
+                try {
+                    String path = u.getPath();
+                    InputStream input;
+                    if (path.startsWith("/assets/")) input = new FileInputStream(library.asset(path.substring(8)));
+                    else if (path.startsWith("/github-assets/")) input = new FileInputStream(library.github.asset(path.substring(15)));
+                    else {
+                        if (path.contains("..") || path.contains("\\")) throw new IOException("Invalid path");
+                        input = getAssets().open("public" + (path.equals("/") ? "/index.html" : path));
+                    }
+                    return response(200, mime(path), input);
+                } catch (Exception e) { return response(404, "text/plain", null); }
+            }
+        });
+        setContentView(web);
+        // Keep content clear of system bars, including Android 15+ edge-to-edge enforcement.
+        web.setOnApplyWindowInsetsListener((view, insets) -> {
+            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets.consumeSystemWindowInsets();
+        });
+        web.loadUrl("https://" + HOST + "/");
+        if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
+    }
+
+    private static WebResourceResponse response(int status, String mime, InputStream input) {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "no-store");
+        headers.put("X-Content-Type-Options", "nosniff");
+        headers.put("Content-Security-Policy", "default-src 'self' data: blob:; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob:; frame-src 'none'; object-src 'none'");
+        return new WebResourceResponse(mime, "UTF-8", status, status == 200 ? "OK" : "Unavailable", headers,
+            input == null ? new ByteArrayInputStream(new byte[0]) : input);
+    }
+
+    private static String mime(String p) {
+        p = p.toLowerCase(Locale.ROOT);
+        if (p.endsWith(".js")) return "application/javascript";
+        if (p.endsWith(".css")) return "text/css";
+        if (p.equals("/") || p.equals("/index.html")) return "text/html";
+        if (p.endsWith(".json")) return "application/json";
+        if (p.endsWith(".png")) return "image/png";
+        if (p.endsWith(".jpg") || p.endsWith(".jpeg")) return "image/jpeg";
+        if (p.endsWith(".webp")) return "image/webp";
+        if (p.endsWith(".svg")) return "image/svg+xml";
+        if (p.endsWith(".wav")) return "audio/wav";
+        if (p.endsWith(".mp3")) return "audio/mpeg";
+        return "application/octet-stream";
+    }
+
+    private void javascript(String code) { runOnUiThread(() -> { if (web != null) web.evaluateJavascript(code, null); }); }
+    private void event(String name, JSONObject detail) {
+        javascript("window.dispatchEvent(new CustomEvent(" + JSONObject.quote(name) + ",{detail:" + detail + "}))");
+    }
+    private void message(String text) { runOnUiThread(() -> Toast.makeText(this, text, Toast.LENGTH_LONG).show()); }
+
+    public class Bridge {
+        @JavascriptInterface public void request(String id, String route, String method, String body) {
+            worker.execute(() -> {
+                String reply = library.request(route, method, body);
+                if ("/api/cache/clear-all".equals(route)) runOnUiThread(() -> { if (web != null) web.clearCache(true); });
+                javascript("window.NativeOffline.resolve(" + JSONObject.quote(id) + "," + reply + ")");
+            });
+        }
+        @JavascriptInterface public void pick(boolean directory) {
+            runOnUiThread(() -> {
+                if (importing || pickerOpen) { message("请等待当前导入完成"); return; }
+                Intent intent = new Intent(directory ? Intent.ACTION_OPEN_DOCUMENT_TREE : Intent.ACTION_OPEN_DOCUMENT);
+                if (!directory) {
+                    intent.setType("*/*");
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                }
+                try { pickerOpen = true; startActivityForResult(intent, directory ? TREE : FILES); }
+                catch (Exception e) { pickerOpen = false; message("无法打开系统文件选择器：" + e.getMessage()); }
+            });
+        }
+        @JavascriptInterface public void savePng(String name, String data) {
+            runOnUiThread(() -> {
+                if (pickerOpen || pendingPng != null) { message("请先完成当前文件操作"); return; }
+                try {
+                    if (!data.startsWith("data:image/png;base64,") || data.length() > 48 * 1024 * 1024) throw new IOException("截图过大或格式无效");
+                    pendingPng = Base64.decode(data.substring(data.indexOf(',') + 1), Base64.DEFAULT);
+                    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("image/png").addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.putExtra(Intent.EXTRA_TITLE, name.replaceAll("[^\\p{L}\\p{N}_.-]", "_"));
+                    pickerOpen = true;
+                    startActivityForResult(intent, SAVE);
+                } catch (Exception e) { pickerOpen = false; pendingPng = null; message("截图保存失败：" + e.getMessage()); }
+            });
+        }
+    }
+
+    @Override protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        pickerOpen = false;
+        if (result != RESULT_OK || data == null) { if (code == SAVE) pendingPng = null; return; }
+        if (code == SAVE) {
+            final byte[] png = pendingPng; pendingPng = null;
+            final Uri uri = data.getData();
+            if (png != null && uri != null) worker.execute(() -> {
+                try (OutputStream out = getContentResolver().openOutputStream(uri)) { if (out == null) throw new IOException("无法写入文件"); out.write(png); message("截图已保存"); }
+                catch (Exception e) { message("截图保存失败：" + e.getMessage()); }
+            });
+            return;
+        }
+        if (code != FILES && code != TREE) return;
+        importing = true;
+        event("offline-import-start", new JSONObject());
+        worker.execute(() -> {
+            File staging = null;
+            try {
+                String pack = UUID.randomUUID().toString();
+                staging = new File(getFilesDir(), "staging-" + pack);
+                if (!staging.mkdirs()) throw new IOException("无法创建导入目录");
+                ModelImporter.Budget budget = new ModelImporter.Budget();
+                if (code == TREE) {
+                    Uri tree = data.getData();
+                    copyTree(tree, DocumentsContract.getTreeDocumentId(tree), staging, "", budget, 0);
+                } else {
+                    List<Uri> uris = new ArrayList<>();
+                    if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
+                    else if (data.getData() != null) uris.add(data.getData());
+                    for (Uri uri : uris) {
+                        String name = displayName(uri);
+                        try (InputStream in = getContentResolver().openInputStream(uri)) {
+                            if (in == null) throw new IOException("无法读取文件");
+                            if (name.toLowerCase(Locale.ROOT).endsWith(".zip")) ModelImporter.unzip(in, staging, budget);
+                            else ModelImporter.copy(in, OfflineLibrary.safe(staging, name), budget);
+                        }
+                    }
+                }
+                JSONArray discovered = library.scan(staging, pack, false);
+                if (discovered.length() == 0) throw new IOException("未找到 Live2D 或 Spine 模型。请选择完整模型目录，或保留目录结构的 ZIP。");
+                File destination = new File(library.root, pack);
+                if (!staging.renameTo(destination)) throw new IOException("保存导入文件失败");
+                staging = null;
+                JSONObject detail = new JSONObject().put("added", library.scan(destination, pack, true));
+                event("offline-import-done", detail);
+            } catch (Exception e) {
+                try { event("offline-import-done", new JSONObject().put("error", e.getMessage())); } catch (JSONException ignored) { }
+            } finally {
+                if (staging != null) OfflineLibrary.delete(staging);
+                importing = false;
+            }
+        });
+    }
+
+    private String displayName(Uri uri) throws IOException {
+        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) return c.getString(0);
+        }
+        throw new IOException("无法读取文件名");
+    }
+    private void copyTree(Uri tree, String document, File dir, String prefix, ModelImporter.Budget budget, int depth) throws IOException {
+        if (depth > 32) throw new IOException("目录层级超过 32 层");
+        if (++budget.entries > 10000) throw new IOException("目录项超过 10000");
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, document);
+        try (Cursor c = getContentResolver().query(children, new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE}, null, null, null)) {
+            if (c == null) throw new IOException("无法读取目录");
+            while (c.moveToNext()) {
+                String name = prefix + c.getString(1);
+                OfflineLibrary.safe(dir, name);
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2))) copyTree(tree, c.getString(0), dir, name + "/", budget, depth + 1);
+                else try (InputStream in = getContentResolver().openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)))) {
+                    if (in == null) throw new IOException("无法读取 " + name);
+                    ModelImporter.copy(in, OfflineLibrary.safe(dir, name), budget);
+                }
+            }
+        }
+    }
+    @Override public void onBackPressed() {
+        handleBack();
+    }
+    private void handleBack() {
+        web.evaluateJavascript("(() => { const modal = document.querySelector('.modal-backdrop:not([hidden])'); if(modal || document.body.classList.contains('web-fullscreen')) { document.activeElement?.blur(); window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); return true; } if(document.body.dataset.mobilePanel !== 'stage') { document.querySelector('.android-nav [data-panel=stage]')?.click(); return true; } return false; })()", handled -> {
+            if (!"true".equals(handled)) moveTaskToBack(true);
+        });
+    }
+    @Override protected void onPause() { super.onPause(); web.onPause(); }
+    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
+    @Override protected void onDestroy() { worker.shutdown(); if (web != null) { web.removeJavascriptInterface("AssetViewerAndroid"); web.destroy(); web = null; } super.onDestroy(); }
+}

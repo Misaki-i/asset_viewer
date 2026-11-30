@@ -1,0 +1,106 @@
+/* Only loaded inside the offline Android package. */
+.android-offline .remote-block,
+.android-offline [data-mode="unityfs"],
+.android-offline #btn-stage-unity-folder,
+.android-offline #btn-stage-unity-file,
+.android-offline .mount-form,
+.android-offline #st-quick-panel,
+.android-offline .motion-name-actions,
+.android-offline .quick-panel { display: none !important; }
+.android-offline label:has(#set-persist-upload),
+.android-offline label:has(#set-quick-panel) { display: none; }
+.offline-hint { font-size: 14px; line-height: 1.65; color: var(--text-secondary); padding: 12px; background: var(--accent-soft); border-radius: 8px; }
+.android-nav { display: none; }
+.android-offline canvas { touch-action: none; }
+.android-offline body { font-size: 16px; line-height: 1.5; }
+.android-offline :is(.btn, .btn-mini-outline, .filter-pill, .text-btn, .seg-btn,
+  .text-input, .search-input, .inspector-search, .select-control, .num-input,
+  .inspector-tab, .settings-nav-item, .toggle-row, .setting-label, .setting-group-title,
+  .model-row-title, .folder-model-row, .motion-name, .param-label, .active-name,
+  .dropdown-text strong, .dropdown-item-sm, .gh-repo-title, .confirm-modal-msg) {
+  font-size: 16px;
+  line-height: 1.5;
+}
+.android-offline :is(.mode-subtitle, .dropdown-text small, .dropzone-sub,
+  .field-hint, .field-label, .mini-title, .folder-row, .folder-count,
+  .gh-repo-sub, .gh-cache-row, .file-item, .file-path-text, .file-size-text,
+  .active-sub, .panel-toolbar-row, .spine-controls-row, .status-pill, .metric-chip,
+  .bg-label, .stage-empty-card p, .stage-loading, .stage-progress-meta,
+  .setting-desc, .lang-name, .lang-code, .empty-mini, .toast, .stage-banner,
+  .confirm-check-row, .motion-index, .shortcut-item) {
+  font-size: 14px;
+  line-height: 1.6;
+}
+.android-offline :is(.badge, .active-tag, .motion-group-tag, .pill-count,
+  .file-kind-pill, .filter-count-dot, .tab-badge) { font-size: 13px; line-height: 1.5; }
+.android-offline :is(.section-label, .dropzone-title) { font-size: 17px; }
+.android-offline :is(.btn, .btn-mini-outline, .filter-pill, .seg-btn,
+  .text-input, .search-input, .inspector-search, .select-control, .num-input,
+  .inspector-tab, .settings-nav-item, .dropdown-item-sm) {
+  min-height: 44px;
+  height: auto;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+.android-offline .btn-mini-outline { font-size: 15px; }
+.android-offline .btn { font-size: 16px !important; }
+.android-offline .text-btn { min-height: 44px; }
+.android-offline .num-input { width: 76px; flex-shrink: 0; }
+.android-offline :is(.stage-tool-btn, .tool-btn, .modal-close-btn, .icon-btn-sm) { min-width: 44px; min-height: 44px; }
+.android-offline .tool-btn.pma-button { font-size: 14px; }
+.android-offline .model-row-card { padding: 12px; }
+.android-offline .model-row-title { white-space: normal; overflow-wrap: anywhere; }
+.android-offline .motion-name { white-space: normal; overflow-wrap: anywhere; }
+.android-offline .param-label { white-space: normal; overflow-wrap: anywhere; }
+.android-offline .spine-controls-row { flex-wrap: wrap; }
+.android-offline .range-slider { min-height: 32px; }
+.android-offline .toast-stack { width: calc(100vw - 32px); max-width: 440px; top: 12px; }
+.android-offline .toggle-row { min-height: 48px; gap: 12px; }
+.android-offline .setting-desc { color: var(--text-secondary); }
+.android-offline .gh-repo-card { flex-wrap: wrap; gap: 10px; }
+.android-offline .gh-repo-info { min-width: 0; }
+.android-offline .gh-repo-sub { overflow-wrap: anywhere; }
+.android-offline .gh-form-row { flex-wrap: wrap; }
+.android-offline .gh-form-row .text-input { min-width: 120px; }
+.android-offline .confirm-modal-footer { flex-wrap: wrap; }
+.android-offline .topbar-card { flex-wrap: wrap; height: auto; min-height: 52px; }
+@media (max-width: 980px) {
+  .android-offline .app-shell { flex-direction: row; height: calc(100dvh - 60px); padding: 6px; gap: 6px; }
+  .android-offline .workspace-col,
+  .android-offline .sidebar-card,
+  .android-offline .inspector-dock { width: 100%; height: 100%; min-width: 0; flex: 1; }
+  .android-offline .inspector-dock.collapsed { height: 100%; }
+  .android-offline body[data-mobile-panel="stage"] .sidebar-card,
+  .android-offline body[data-mobile-panel="stage"] .inspector-dock,
+  .android-offline body[data-mobile-panel="library"] .workspace-col,
+  .android-offline body[data-mobile-panel="library"] .inspector-dock,
+  .android-offline body[data-mobile-panel="inspector"] .sidebar-card,
+  .android-offline body[data-mobile-panel="inspector"] .workspace-col { display: none !important; }
+  .android-offline .android-nav { display: flex; position: fixed; bottom: 0; left: 0; right: 0; height: 60px; background: var(--surface); border-top: 1px solid var(--border); z-index: 90; }
+  .android-nav button { flex: 1; color: var(--text-secondary); background: transparent; border: 0; font: inherit; }
+  .android-nav button.active { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+  .android-offline .topbar-left { min-width: 0; flex-wrap: wrap; }
+  .android-offline .bg-label { white-space: nowrap; }
+  .android-offline .stage-toolbar { right: 8px; }
+  .android-offline .modal-card { max-height: 90dvh; width: 96vw; }
+  .android-offline .settings-modal-card { width: 96vw; }
+  .android-offline .settings-body { flex-direction: column; min-height: 0; }
+  .android-offline .settings-nav { width: 100%; min-width: 0; flex-direction: row; overflow-x: auto; padding: 8px; border-right: 0; border-bottom: 1px solid var(--border); }
+  .android-offline .settings-nav-item { width: auto; flex-shrink: 0; white-space: nowrap; }
+  .android-offline .settings-content { padding: 12px; min-width: 0; }
+  .android-offline body.web-fullscreen .app-shell { height: 100dvh; }
+  .android-offline body.web-fullscreen .android-nav { display: none; }
+}
+@media (max-width: 420px) {
+  .android-offline .setting-group { padding: 12px; }
+  .android-offline .lang-cards { gap: 5px; }
+  .android-offline .lang-card { padding: 10px 7px; }
+  .android-offline .topbar-card { gap: 8px; padding: 10px; }
+  .android-offline .topbar-right { gap: 6px; flex-wrap: wrap; }
+  .android-offline .stage-empty-card { padding: 16px; }
+  .android-offline .stage-empty-card h2 { font-size: 22px; }
+  .android-offline .android-nav button { font-size: 15px; }
+}
+@media (max-width: 980px) and (max-height: 500px) {
+  .android-offline .stage-toolbar { top: auto; bottom: 8px; right: 8px; transform: none; flex-direction: row; gap: 4px; padding: 5px; }
+}

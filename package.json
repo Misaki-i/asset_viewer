@@ -11,6 +11,12 @@
     "prepare:icons": "node scripts/make-icons.js",
     "build:mac": "npm run prepare:vendor && npm run prepare:icons && electron-builder --mac dmg --arm64",
     "build:win": "npm run prepare:vendor && npm run prepare:icons && electron-builder --win portable --x64",
+    "build:apk": "node scripts/build-apk.js",
+    "build:apk:release": "node scripts/build-apk.js --release",
+    "test:android": "node scripts/test-android.js",
+    "test:android:github-live": "node scripts/test-android.js --live",
+    "test:android:ui": "node scripts/test-android-ui.js",
+    "test:github-download-all": "node scripts/test-github-download-all.js",
     "build:all": "npm run build:mac && npm run build:win"
   },
   "dependencies": {
