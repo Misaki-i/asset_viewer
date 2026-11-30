@@ -7,7 +7,14 @@ const { spawn } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const work = path.join(root, 'android/build');
 const assets = path.join(work, 'package/assets/public');
-const chrome = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const chrome = [
+  process.env.CHROME_PATH,
+  process.platform === 'win32' && 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  process.platform === 'darwin' && '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  process.platform === 'darwin' && '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  process.platform === 'linux' && '/usr/bin/google-chrome',
+  process.platform === 'linux' && '/usr/bin/chromium',
+].find((p) => p && fs.existsSync(p)) || 'google-chrome';
 const model = { id: 'qa-spine', name: 'Offline Spine test', engine: 'spine', format: 'Spine 4.2', spineVersion: '4.2.43', spineMinor: '4.2', isBinary: false, source: 'local', rootKey: 'fixture', rootLabel: 'Offline QA', relPath: 'square.json', relDir: '', entryUrl: '/assets/fixture/square.json', atlasUrl: '/assets/fixture/square.atlas', meta: { animations: 1, skins: 1 } };
 const skeleton = { skeleton: { spine: '4.2.43', width: 128, height: 128 }, bones: [{ name: 'root' }], slots: [{ name: 'body', bone: 'root', attachment: 'square' }], skins: [{ name: 'default', attachments: { body: { square: { width: 128, height: 128 } } } }], animations: { idle: {} } };
 const state = { models: [model], favorites: [], customDirs: [], githubRepos: [], hiddenCount: 0 };
@@ -32,14 +39,15 @@ const bridge = `(() => {
         result={...state,repos:state.githubRepos,repo:state.githubRepos[0],cache,discoveredCount:1};
       } else if(route==='/api/github/repos') result={repos:state.githubRepos,cache};
       else if(route.split('?')[0].endsWith('/prefetch')) {githubModel.cached=true;if(route.includes('all=1'))window.__bulkCalls=(window.__bulkCalls||0)+1;else window.__prefetchCalls=(window.__prefetchCalls||0)+1;result={model:githubModel};}
-      else if(route.endsWith('/thumbnail')) result={thumbUrl:JSON.parse(body).dataUrl};
+      else if(route.endsWith('/thumbnail')) {window.__thumbCalls=(window.__thumbCalls||0)+1;result={thumbUrl:JSON.parse(body).dataUrl};}
       else if(route==='/api/cache/clear-all') {window.__cacheClearCalls=(window.__cacheClearCalls||0)+1;state.models.forEach(m=>{delete m.thumbUrl;if(m.source==='github')m.cached=false;});result={ok:true};}
       if(route.includes('all=1') && window.__failBulk) {status=503;result={error:'Simulated download failure'};window.__failBulk=false;}
       if(route.includes('all=1') && window.__holdBulk) {window.__releaseBulk=()=>window.NativeOffline.resolve(id,{status,body:result});return;}
       queueMicrotask(()=>window.NativeOffline.resolve(id,{status,body:result}));
     },
     pick(directory){window.__picked=directory?'directory':'files';},
-    savePng(name,data){window.__savedPng={name,data};}
+    savePng(name,data){window.__savedPng={name,data};},
+    setFullscreen(enabled){window.__fullscreen=Boolean(enabled);}
   };
 })();`;
 const mime = { '.js': 'application/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json' };
@@ -89,30 +97,52 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   await send('Runtime.enable'); await send('Page.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: 412, height: 892, deviceScaleFactor: 1, mobile: true });
   await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
-  for (let i = 0; i < 80 && !await evaluate("!!document.querySelector('.android-nav')"); i++) await pause(100);
+  for (let i = 0; i < 80 && !await evaluate("!!document.getElementById('android-gallery-header')"); i++) await pause(100);
   check(await evaluate("document.documentElement.classList.contains('android-offline')"), 'Offline adapter did not initialize');
-  await evaluate("document.getElementById('btn-empty-pick').click()");
-  check(await evaluate("window.__picked === 'files'"), 'Import button did not invoke native picker');
-  await evaluate("document.querySelector('.android-nav [data-panel=library]').click()");
-  check(await evaluate("getComputedStyle(document.getElementById('sidebar')).display !== 'none'"), 'Mobile library panel invisible');
+  check(await evaluate("document.body.dataset.mobilePanel === 'library' && getComputedStyle(document.getElementById('sidebar')).display !== 'none'"), 'Scheme C should land on Gallery Home');
+  await evaluate("document.getElementById('android-btn-import').click(); document.getElementById('android-import-files').click()");
+  check(await evaluate("window.__picked === 'files'"), 'Import sheet button did not invoke native picker');
+  // Test Global Import Progress Overlay over Gallery
+  await evaluate("window.dispatchEvent(new CustomEvent('offline-import-start')); window.dispatchEvent(new CustomEvent('offline-import-progress',{detail:{phase:'copying',files:128,bytes:15728640,file:'hero.moc3'}}))");
+  check(await evaluate("!document.getElementById('android-import-progress').hidden && document.getElementById('android-import-stats').textContent.includes('128') && document.getElementById('android-import-file').textContent.includes('hero.moc3')"), 'Import progress overlay did not show live status over Gallery');
+  await evaluate("window.dispatchEvent(new CustomEvent('offline-import-done',{detail:{added:[]}}))");
+  check(await evaluate("document.getElementById('android-import-progress').hidden"), 'Import progress overlay did not close on completion');
   check(await evaluate("getComputedStyle(document.querySelector('[data-mode=unityfs]')).display === 'none'"), 'Unavailable UnityFS entry visible');
   check(await evaluate("getComputedStyle(document.querySelector('[data-tab=github]')).display !== 'none'"), 'GitHub settings entry hidden');
-  await evaluate("document.querySelector('.model-row-card').click(); document.querySelector('.android-nav [data-panel=stage]').click()");
-  for (let i = 0; i < 100 && !await evaluate("document.getElementById('stage-loading').hidden && !document.getElementById('stage-toolbar').hidden"); i++) await pause(100);
-  check(await evaluate("!document.getElementById('stage-toolbar').hidden"), 'Spine model failed to render');
-  await evaluate("document.querySelector('.android-nav [data-panel=inspector]').click()");
-  check(await evaluate("getComputedStyle(document.getElementById('inspector-dock')).display !== 'none' && document.getElementById('sidebar-inspector-content').textContent.includes('idle')"), 'Spine inspector did not populate');
-  await evaluate("document.querySelector('.android-nav [data-panel=library]').click(); document.getElementById('btn-open-github-inline').click(); document.getElementById('gh-repo-input').value='fixture/models'; document.getElementById('gh-token-input').value='ui-secret-token'; document.getElementById('btn-add-gh-repo').click()");
-  for (let i = 0; i < 50 && !await evaluate("!!document.querySelector('.model-row-card[data-id=qa-github]')"); i++) await pause(100);
-  check(await evaluate("!!document.querySelector('.model-row-card[data-id=qa-github]') && !document.getElementById('gh-token-input').value"), 'GitHub connect did not populate models or clear credential input');
+  // Test Batch Thumbnail Generation directly from Gallery (stage hidden behind Gallery)
+  await evaluate("document.getElementById('btn-batch-thumbs').click()");
+  for (let i = 0; i < 100 && !await evaluate("window.__thumbCalls >= 1 && document.getElementById('btn-batch-thumbs').textContent === '生成缩略图'"); i++) await pause(100);
+  check(await evaluate("window.__thumbCalls >= 1 && !!document.querySelector('#library-list .model-row-card[data-id=qa-spine] .model-row-thumb img') && document.body.dataset.mobilePanel === 'library'"), 'Batch thumbnail generation from Gallery did not capture and save thumbnail');
+  await evaluate("document.querySelector('#library-list .model-row-card').click()");
+  check(await evaluate("document.body.dataset.mobilePanel === 'stage'"), 'Selecting a model did not switch to mobile stage panel');
+  for (let i = 0; i < 100 && !await evaluate("document.getElementById('stage-loading').hidden && !document.getElementById('android-stage-dock').hidden"); i++) await pause(100);
+  check(await evaluate("!document.getElementById('android-stage-dock').hidden && !document.getElementById('android-motion-strip').hidden && document.getElementById('android-motion-strip').textContent.includes('idle')"), 'Spine model failed to render or populate quick-motion strip');
+  // Test Fullscreen Preview button & exit button
+  await evaluate("document.getElementById('android-btn-fullscreen').click()");
+  check(await evaluate("document.body.classList.contains('android-fullscreen') && window.__fullscreen === true && !document.getElementById('android-fs-exit').hidden && getComputedStyle(document.getElementById('android-stage-dock')).display === 'none'"), 'Fullscreen preview button did not enter pure fullscreen mode');
+  await evaluate("document.getElementById('android-fs-exit').click()");
+  check(await evaluate("!document.body.classList.contains('android-fullscreen') && window.__fullscreen === false && document.getElementById('android-fs-exit').hidden"), 'Exit fullscreen button did not restore stage HUD');
+  // Test Half-Screen Inspector Sheet (live stage remains visible)
+  await evaluate("document.querySelector('#android-stage-dock [data-dock=motions]').click()");
+  check(await evaluate("document.body.dataset.androidSheet === 'inspector' && getComputedStyle(document.querySelector('.workspace-col')).display !== 'none' && document.getElementById('sidebar-inspector-content').textContent.includes('idle')"), 'Half-screen Spine inspector did not open over live stage');
+  await evaluate("document.getElementById('android-inspector-close').click()");
+  // Test Visual Background & Tools Sheet
+  await evaluate("document.querySelector('#android-stage-dock [data-dock=tools]').click()");
+  check(await evaluate("document.body.dataset.androidSheet === 'tools'"), 'Stage tools sheet did not open');
+  await evaluate("document.querySelector('#android-tools-sheet [data-bg=mist]').click(); document.getElementById('android-tools-close').click()");
+  check(await evaluate("document.getElementById('stage-card').classList.contains('bg-mist')"), 'Background swatch did not switch stage background');
+  // Return to Gallery & connect GitHub repo
+  await evaluate("document.getElementById('android-btn-back').click(); document.getElementById('android-btn-github').click(); document.getElementById('gh-repo-input').value='fixture/models'; document.getElementById('gh-token-input').value='ui-secret-token'; document.getElementById('btn-add-gh-repo').click()");
+  for (let i = 0; i < 50 && !await evaluate("!!document.querySelector('#library-list .model-row-card[data-id=qa-github]')"); i++) await pause(100);
+  check(await evaluate("!!document.querySelector('#library-list .model-row-card[data-id=qa-github]') && !document.getElementById('gh-token-input').value"), 'GitHub connect did not populate models or clear credential input');
   check(await evaluate("!document.getElementById('gh-repos-list').textContent.includes('ui-secret-token')"), 'Credential leaked in repository card');
   check(await evaluate("!document.getElementById('confirm-modal').hidden && document.getElementById('confirm-modal-msg').textContent.includes('fixture/models') && document.getElementById('confirm-modal-msg').textContent.includes('1')"), 'Private repository import did not ask to download all models');
   await evaluate("document.getElementById('btn-confirm-cancel').click()");
   check(await evaluate("!window.__bulkCalls"), 'Declining full download must not start downloads');
-  await evaluate("document.getElementById('btn-close-settings').click(); document.querySelector('.model-row-card[data-id=qa-github]').click(); document.querySelector('.android-nav [data-panel=stage]').click()");
-  for (let i = 0; i < 100 && !await evaluate("window.__prefetchCalls === 1 && document.getElementById('stage-loading').hidden && document.getElementById('stage-model-label').textContent.includes('GitHub Spine test')"); i++) await pause(100);
-  check(await evaluate("window.__prefetchCalls === 1 && document.getElementById('stage-model-label').textContent.includes('GitHub Spine test')"), 'Android GitHub prefetch/render flow failed');
-  await evaluate("document.querySelector('.android-nav [data-panel=library]').click(); document.getElementById('btn-open-github-inline').click(); document.getElementById('gh-repo-input').value='fixture/models'; document.getElementById('gh-token-input').value=''; document.getElementById('btn-add-gh-repo').click()");
+  await evaluate("document.getElementById('btn-close-settings').click(); document.querySelector('#library-list .model-row-card[data-id=qa-github]').click()");
+  for (let i = 0; i < 100 && !await evaluate("window.__prefetchCalls === 1 && document.getElementById('stage-loading').hidden && document.getElementById('android-stage-title').textContent.includes('GitHub Spine test')"); i++) await pause(100);
+  check(await evaluate("window.__prefetchCalls === 1 && document.getElementById('android-stage-title').textContent.includes('GitHub Spine test')"), 'Android GitHub prefetch/render flow failed');
+  await evaluate("document.getElementById('android-btn-back').click(); document.getElementById('android-btn-github').click(); document.getElementById('gh-repo-input').value='fixture/models'; document.getElementById('gh-token-input').value=''; document.getElementById('btn-add-gh-repo').click()");
   for (let i = 0; i < 50 && !await evaluate("!document.getElementById('confirm-modal').hidden"); i++) await pause(100);
   check(await evaluate("!document.getElementById('confirm-modal').hidden"), 'Public repository import did not ask to download all models');
   await evaluate("document.getElementById('btn-confirm-ok').click()");
@@ -152,14 +182,22 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   check(await evaluate("document.querySelector('.stage-card').getBoundingClientRect().height > 200"), 'Landscape stage too short');
   const landscape = await send('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(work, 'android-ui-landscape.png'), Buffer.from(landscape.data, 'base64'));
-  await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 800, deviceScaleFactor: 1, mobile: true });
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   for (const panel of ['library', 'inspector']) {
     await evaluate(`document.querySelector('.android-nav [data-panel=${panel}]').click()`);
-    await pause(150);
+    await pause(280);
     const screenshot = await send('Page.captureScreenshot', { format: 'png' });
     fs.writeFileSync(path.join(work, `android-ui-${panel}.png`), Buffer.from(screenshot.data, 'base64'));
   }
-  await evaluate("document.querySelector('.android-nav [data-panel=stage]').click(); document.getElementById('btn-settings').click(); document.querySelector('#settings-nav [data-tab=github]').click()");
+  await evaluate("document.getElementById('android-inspector-close').click(); document.querySelector('#android-stage-dock [data-dock=tools]').click()");
+  await pause(280);
+  const toolsShot = await send('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(work, 'android-ui-tools.png'), Buffer.from(toolsShot.data, 'base64'));
+  await evaluate("document.getElementById('android-tools-close').click(); document.getElementById('android-btn-fullscreen').click()");
+  await pause(200);
+  const fsShot = await send('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(work, 'android-ui-fullscreen.png'), Buffer.from(fsShot.data, 'base64'));
+  await evaluate("document.getElementById('android-fs-exit').click(); document.getElementById('btn-settings').click(); document.querySelector('#settings-nav [data-tab=github]').click()");
   await pause(150);
   const settingsShot = await send('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(work, 'android-ui-settings.png'), Buffer.from(settingsShot.data, 'base64'));
@@ -170,6 +208,34 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   await evaluate("document.getElementById('btn-clear-all-cache').click(); document.getElementById('btn-confirm-ok').click()");
   for (let i = 0; i < 50 && !await evaluate("window.__cacheClearCalls === 1 && !document.getElementById('btn-clear-all-cache').disabled"); i++) await pause(100);
   check(await evaluate("window.__cacheClearCalls === 1 && document.getElementById('stage-toolbar').hidden && document.getElementById('gh-repos-list').textContent.includes('fixture/models')"), 'Confirmed cache clear must close preview and preserve repositories');
+  // Tablet 3-column stress check: verify 30 cards never overlap vertically
+  await send('Emulation.setDeviceMetricsOverride', { width: 768, height: 1024, deviceScaleFactor: 2, mobile: true });
+  await evaluate(`(() => {
+    document.getElementById('btn-close-settings').click();
+    window.NativeOffline.setPanel('library');
+    const list = document.getElementById('library-list');
+    const sample = list.querySelector('.model-row-card');
+    if (sample) {
+      for (let i = 0; i < 27; i++) {
+        const clone = sample.cloneNode(true);
+        clone.querySelector('.model-row-title').textContent = 'Model_' + String(i + 1).padStart(3, '0');
+        list.appendChild(clone);
+      }
+    }
+  })()`);
+  await pause(200);
+  const tabletOverlap = await evaluate(`(() => {
+    const cards = [...document.querySelectorAll('#library-list .model-row-card')].map((el) => el.getBoundingClientRect());
+    if (cards.length < 9) return 'too-few-cards';
+    for (let i = 0; i < 6; i++) {
+      if (cards[i].height < 200) return 'collapsed-height:' + cards[i].height;
+      if (cards[i + 3].top < cards[i].bottom + 4) return 'overlap:' + cards[i].bottom + '>' + cards[i + 3].top;
+    }
+    return 'ok';
+  })()`);
+  check(tabletOverlap === 'ok', 'Tablet gallery cards overlapped or collapsed: ' + tabletOverlap);
+  const tabletShot = await send('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(work, 'android-ui-tablet-gallery.png'), Buffer.from(tabletShot.data, 'base64'));
   check(!errors.length, 'Browser errors: ' + errors.join('\n'));
   console.log('Android UI smoke test passed: native background queue start/foreground recovery/stop/completion, public/private download prompts, failure reporting, GitHub preview, credential masking, offline rendering and mobile layout.');
 })().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => { ws?.close(); browser?.kill(); server.close(); });

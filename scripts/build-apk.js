@@ -11,18 +11,53 @@ function findDirectory(candidates, label) {
   if (!found) throw new Error(`${label} not found. See android/README.md.`);
   return found;
 }
+function findJdk() {
+  const candidates = [
+    process.env.JAVA_HOME,
+    win && 'D:/Program Files/Android/Android Studio/jbr',
+    win && 'C:/Program Files/Android/Android Studio/jbr',
+    !win && '/Applications/Android Studio.app/Contents/jbr/Contents/Home',
+  ];
+  if (process.platform === 'darwin') {
+    const out = spawnSync('/usr/libexec/java_home', { encoding: 'utf8' });
+    if (out.status === 0 && out.stdout.trim()) candidates.push(out.stdout.trim());
+  }
+  const found = candidates.find((dir) => dir && fs.existsSync(path.join(dir, 'bin', 'javac' + (win ? '.exe' : ''))));
+  if (found) return found;
+  const probe = spawnSync('javac', ['-version'], { stdio: 'ignore', windowsHide: true });
+  if (!probe.error && probe.status === 0) return '';
+  throw new Error('JDK not found. See android/README.md.');
+}
+function findPlatform(sdkDir) {
+  const preferred = path.join(sdkDir, 'platforms/android-36/android.jar');
+  if (fs.existsSync(preferred)) return preferred;
+  const platformsDir = path.join(sdkDir, 'platforms');
+  if (fs.existsSync(platformsDir)) {
+    const candidates = fs.readdirSync(platformsDir)
+      .map((name) => {
+        const match = /^android-(\d+)(?:\.(\d+))?$/.exec(name);
+        if (!match) return null;
+        const major = Number(match[1]);
+        const minor = Number(match[2] || 0);
+        const jarPath = path.join(platformsDir, name, 'android.jar');
+        return major >= 36 && fs.existsSync(jarPath) ? { major, minor, jarPath } : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => (b.major - a.major) || (b.minor - a.minor));
+    if (candidates.length) return candidates[0].jarPath;
+  }
+  throw new Error('Install Android SDK Platform 36 (or newer) in Android Studio.');
+}
 const sdk = findDirectory([process.env.ANDROID_SDK_ROOT, process.env.ANDROID_HOME,
   win && 'D:/Android/Sdk', win && path.join(os.homedir(), 'AppData/Local/Android/Sdk'),
   !win && path.join(os.homedir(), 'Library/Android/sdk'), !win && path.join(os.homedir(), 'Android/Sdk')], 'Android SDK');
-const jdk = findDirectory([process.env.JAVA_HOME, win && 'D:/Program Files/Android/Android Studio/jbr',
-  win && 'C:/Program Files/Android/Android Studio/jbr', !win && '/Applications/Android Studio.app/Contents/jbr/Contents/Home'], 'JDK');
-const platform = path.join(sdk, 'platforms/android-36/android.jar');
-if (!fs.existsSync(platform)) throw new Error('Install Android SDK Platform 36 in Android Studio.');
+const jdk = findJdk();
+const platform = findPlatform(sdk);
 const versions = fs.readdirSync(path.join(sdk, 'build-tools')).filter((v) => /^\d+\.\d+\.\d+$/.test(v)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).reverse();
 const tools = path.join(sdk, 'build-tools', versions[0] || '36.0.0');
 const work = path.join(root, 'android/build');
 const output = path.join(root, 'dist');
-const bin = (tool) => path.join(jdk, 'bin', tool + (win ? '.exe' : ''));
+const bin = (tool) => (jdk ? path.join(jdk, 'bin', tool + (win ? '.exe' : '')) : tool);
 const sdkBin = (tool) => path.join(tools, tool + (win ? '.exe' : ''));
 function run(command, args, cwd = root, extraEnv = {}) {
   const result = spawnSync(command, args, { cwd, stdio: 'inherit', env: { ...process.env, ...extraEnv }, windowsHide: true });

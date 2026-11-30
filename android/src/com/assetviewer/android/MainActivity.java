@@ -35,7 +35,7 @@ public class MainActivity extends Activity {
         catch (JSONException ignored) { }
     };
     private byte[] pendingPng;
-    private boolean importing, pickerOpen;
+    private boolean importing, pickerOpen, fullscreen;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -43,8 +43,10 @@ public class MainActivity extends Activity {
         library = downloads.library;
         worker = downloads.worker;
         downloads.listeners.add(downloadListener);
+        getWindow().setStatusBarColor(0xff15141c);
+        getWindow().setNavigationBarColor(0xff15141c);
         web = new WebView(this);
-        web.setBackgroundColor(0xffeef2f7);
+        web.setBackgroundColor(0xff15141c);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -74,10 +76,14 @@ public class MainActivity extends Activity {
             }
         });
         setContentView(web);
-        // Keep content clear of system bars, including Android 15+ edge-to-edge enforcement.
+        // Keep content clear of system bars unless immersive fullscreen preview is active.
         web.setOnApplyWindowInsetsListener((view, insets) -> {
-            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            if (fullscreen) {
+                view.setPadding(0, 0, 0, 0);
+            } else {
+                view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            }
             return insets.consumeSystemWindowInsets();
         });
         web.loadUrl("https://" + HOST + "/");
@@ -139,11 +145,21 @@ public class MainActivity extends Activity {
                 } catch (Exception e) { replyToPage.accept(DownloadService.error(e.getMessage())); }
                 return;
             }
+            if (downloads.task != null && isMutatingGitHubOrCache(path, method)) {
+                replyToPage.accept(DownloadService.error("后台下载进行中，请先停止下载后再修改仓库或清理缓存。"));
+                return;
+            }
             worker.execute(() -> {
                 String reply = library.request(route, method, body);
-                if ("/api/cache/clear-all".equals(route)) runOnUiThread(() -> { if (web != null) web.clearCache(true); });
-                javascript("window.NativeOffline.resolve(" + JSONObject.quote(id) + "," + reply + ")");
+                if ("/api/cache/clear-all".equals(path)) runOnUiThread(() -> { if (web != null) web.clearCache(true); });
+                replyToPage.accept(reply);
             });
+        }
+        private boolean isMutatingGitHubOrCache(String path, String method) {
+            if (path == null) return false;
+            if ("POST".equals(method) && ("/api/cache/clear-all".equals(path) || "/api/github/cache/clear".equals(path) || "/api/models/clear-cache-batch".equals(path))) return true;
+            if ("DELETE".equals(method) && (path.matches("/api/models/[^/]+/cache") || path.matches("/api/github/repos/[^/]+"))) return true;
+            return "POST".equals(method) && path.matches("/api/github/repos/[^/]+/scan");
         }
         @JavascriptInterface public void pick(boolean directory) {
             runOnUiThread(() -> {
@@ -157,6 +173,9 @@ public class MainActivity extends Activity {
                 try { pickerOpen = true; startActivityForResult(intent, directory ? TREE : FILES); }
                 catch (Exception e) { pickerOpen = false; message("无法打开系统文件选择器：" + e.getMessage()); }
             });
+        }
+        @JavascriptInterface public void setFullscreen(boolean enabled) {
+            runOnUiThread(() -> applyFullscreen(enabled));
         }
         @JavascriptInterface public void savePng(String name, String data) {
             runOnUiThread(() -> {
@@ -196,6 +215,13 @@ public class MainActivity extends Activity {
                 staging = new File(getFilesDir(), "staging-" + pack);
                 if (!staging.mkdirs()) throw new IOException("无法创建导入目录");
                 ModelImporter.Budget budget = new ModelImporter.Budget();
+                budget.progress = (files, bytes, file) -> {
+                    try {
+                        event("offline-import-progress", new JSONObject()
+                            .put("phase", code == TREE ? "copying" : "extracting")
+                            .put("files", files).put("bytes", bytes).put("file", file));
+                    } catch (JSONException ignored) { }
+                };
                 if (code == TREE) {
                     Uri tree = data.getData();
                     copyTree(tree, DocumentsContract.getTreeDocumentId(tree), staging, "", budget, 0);
@@ -212,8 +238,16 @@ public class MainActivity extends Activity {
                         }
                     }
                 }
+                try {
+                    event("offline-import-progress", new JSONObject()
+                        .put("phase", "scanning").put("files", budget.files).put("bytes", budget.bytes).put("file", ""));
+                } catch (JSONException ignored) { }
                 JSONArray discovered = library.scan(staging, pack, false);
                 if (discovered.length() == 0) throw new IOException("未找到 Live2D 或 Spine 模型。请选择完整模型目录，或保留目录结构的 ZIP。");
+                try {
+                    event("offline-import-progress", new JSONObject()
+                        .put("phase", "saving").put("files", budget.files).put("bytes", budget.bytes).put("models", discovered.length()).put("file", ""));
+                } catch (JSONException ignored) { }
                 File destination = new File(library.root, pack);
                 if (!staging.renameTo(destination)) throw new IOException("保存导入文件失败");
                 staging = null;
@@ -236,7 +270,7 @@ public class MainActivity extends Activity {
     }
     private void copyTree(Uri tree, String document, File dir, String prefix, ModelImporter.Budget budget, int depth) throws IOException {
         if (depth > 32) throw new IOException("目录层级超过 32 层");
-        if (++budget.entries > 10000) throw new IOException("目录项超过 10000");
+        if (++budget.entries > budget.maxFiles * 2) throw new IOException("目录项超过 " + (budget.maxFiles * 2));
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, document);
         try (Cursor c = getContentResolver().query(children, new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE}, null, null, null)) {
             if (c == null) throw new IOException("无法读取目录");
@@ -251,11 +285,36 @@ public class MainActivity extends Activity {
             }
         }
     }
+    @SuppressWarnings("deprecation")
+    private void applyFullscreen(boolean enabled) {
+        fullscreen = enabled;
+        View decor = getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                if (enabled) {
+                    controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    controller.hide(WindowInsets.Type.systemBars());
+                } else {
+                    controller.show(WindowInsets.Type.systemBars());
+                }
+            }
+        } else {
+            decor.setSystemUiVisibility(enabled
+                ? (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
+                : View.SYSTEM_UI_FLAG_VISIBLE);
+        }
+        if (web != null) {
+            if (enabled) web.setPadding(0, 0, 0, 0);
+            web.requestApplyInsets();
+        }
+    }
     @Override public void onBackPressed() {
         handleBack();
     }
     private void handleBack() {
-        web.evaluateJavascript("(() => { const modal = document.querySelector('.modal-backdrop:not([hidden])'); if(modal || document.body.classList.contains('web-fullscreen')) { document.activeElement?.blur(); window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); return true; } if(document.body.dataset.mobilePanel !== 'stage') { document.querySelector('.android-nav [data-panel=stage]')?.click(); return true; } return false; })()", handled -> {
+        web.evaluateJavascript("(() => { if(window.NativeOffline && window.NativeOffline.handleBack && window.NativeOffline.handleBack()) return true; const modal = document.querySelector('.modal-backdrop:not([hidden])'); if(modal || document.body.classList.contains('web-fullscreen')) { document.activeElement?.blur(); window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); return true; } if(document.body.dataset.mobilePanel !== 'library') { document.querySelector('.android-nav [data-panel=library]')?.click(); return true; } return false; })()", handled -> {
             if (!"true".equals(handled)) moveTaskToBack(true);
         });
     }

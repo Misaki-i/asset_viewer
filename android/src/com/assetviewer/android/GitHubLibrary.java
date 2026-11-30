@@ -14,10 +14,11 @@ final class GitHubLibrary {
     interface Transport { long transfer(String url, Map<String, String> headers, byte[] body, OutputStream target, long limit) throws Exception; }
     interface Secrets { String seal(String plaintext) throws Exception; String open(String sealed) throws Exception; }
     interface Progress { void update(int done, int total, long bytes, String file); }
-    private static final long FILE_LIMIT = 250L * 1024 * 1024, MODEL_LIMIT = 512L * 1024 * 1024;
+    private static final long FILE_LIMIT = 1024L * 1024 * 1024, MODEL_LIMIT = 4L * 1024 * 1024 * 1024;
     private final File stateFile, cache;
     private final Transport network;
     private final Secrets secrets;
+    private final Object stateLock = new Object();
     private JSONArray repositories;
     Progress progress = (done, total, bytes, file) -> { };
     String progressModel = "";
@@ -30,9 +31,11 @@ final class GitHubLibrary {
     }
     private static String read(File file) throws IOException { return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8); }
     private void save() throws Exception {
-        File temporary = new File(stateFile.getParentFile(), "github-state.tmp");
-        Files.write(temporary.toPath(), new JSONObject().put("repositories", repositories).toString().getBytes(StandardCharsets.UTF_8));
-        Files.move(temporary.toPath(), stateFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        synchronized (stateLock) {
+            File temporary = new File(stateFile.getParentFile(), "github-state.tmp");
+            Files.write(temporary.toPath(), new JSONObject().put("repositories", repositories).toString().getBytes(StandardCharsets.UTF_8));
+            Files.move(temporary.toPath(), stateFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
     }
     private static String enc(String value) { try { return URLEncoder.encode(value, "UTF-8").replace("+", "%20"); } catch (Exception e) { throw new IllegalArgumentException(e); } }
     private static String encodedPath(String path) { StringJoiner out = new StringJoiner("/"); for (String part : path.split("/")) out.add(enc(part)); return out.toString(); }
@@ -79,15 +82,20 @@ final class GitHubLibrary {
         String token = input.optString("token").trim(); if (token.contains("\r") || token.contains("\n")) throw new IOException("Token 无效");
         config.put("credential", secrets.seal(token));
         JSONObject scanned = scan(config);
-        for (int i = 0; i < repositories.length(); i++) if (repositories.getJSONObject(i).getString("id").equals(scanned.getString("id"))) {
-            repositories.put(i, scanned); save(); return sanitized(scanned);
+        synchronized (stateLock) {
+            for (int i = 0; i < repositories.length(); i++) if (repositories.getJSONObject(i).getString("id").equals(scanned.getString("id"))) {
+                repositories.put(i, scanned); save(); return sanitized(scanned);
+            }
+            repositories.put(scanned); save(); return sanitized(scanned);
         }
-        repositories.put(scanned); save(); return sanitized(scanned);
     }
     JSONObject rescan(String repository) throws Exception {
         JSONObject old = repository(repository), scanned = scan(new JSONObject(old.toString()));
-        for (int i = 0; i < repositories.length(); i++) if (repositories.getJSONObject(i).getString("id").equals(repository)) repositories.put(i, scanned);
-        save(); return sanitized(scanned);
+        synchronized (stateLock) {
+            for (int i = 0; i < repositories.length(); i++) if (repositories.getJSONObject(i).getString("id").equals(repository)) repositories.put(i, scanned);
+            save();
+        }
+        return sanitized(scanned);
     }
     private JSONObject scan(JSONObject config) throws Exception {
         Map<String, String> headers = headers(config, "application/vnd.github+json");
@@ -159,13 +167,17 @@ final class GitHubLibrary {
     }
     private static String assetUrl(String id, String revision, String path) { return "/github-assets/" + id + "/" + revision + "/" + encodedPath(path); }
     private JSONObject repository(String id) throws Exception {
-        for (int i = 0; i < repositories.length(); i++) if (repositories.getJSONObject(i).getString("id").equals(id)) return repositories.getJSONObject(i);
+        synchronized (stateLock) {
+            for (int i = 0; i < repositories.length(); i++) if (repositories.getJSONObject(i).getString("id").equals(id)) return new JSONObject(repositories.getJSONObject(i).toString());
+        }
         throw new IOException("GitHub 仓库不存在");
     }
     JSONObject find(String id) throws Exception {
-        for (int r = 0; r < repositories.length(); r++) {
-            JSONArray list = repositories.getJSONObject(r).getJSONArray("models");
-            for (int i = 0; i < list.length(); i++) if (list.getJSONObject(i).getString("id").equals(id)) return new JSONObject(list.getJSONObject(i).toString());
+        synchronized (stateLock) {
+            for (int r = 0; r < repositories.length(); r++) {
+                JSONArray list = repositories.getJSONObject(r).getJSONArray("models");
+                for (int i = 0; i < list.length(); i++) if (list.getJSONObject(i).getString("id").equals(id)) return new JSONObject(list.getJSONObject(i).toString());
+            }
         }
         throw new IOException("GitHub 模型不存在，请重新扫描仓库");
     }
@@ -179,10 +191,17 @@ final class GitHubLibrary {
         } catch (Exception e) { return null; }
     }
     JSONArray models() throws Exception {
+        List<JSONObject> copy = new ArrayList<>();
+        synchronized (stateLock) {
+            for (int r = 0; r < repositories.length(); r++) {
+                JSONArray list = repositories.getJSONObject(r).getJSONArray("models");
+                for (int i = 0; i < list.length(); i++) copy.add(new JSONObject(list.getJSONObject(i).toString()));
+            }
+        }
         JSONArray out = new JSONArray();
-        for (int r = 0; r < repositories.length(); r++) {
-            JSONArray list = repositories.getJSONObject(r).getJSONArray("models");
-            for (int i = 0; i < list.length(); i++) { JSONObject m = list.getJSONObject(i), marker = completed(m); out.put(new JSONObject((marker == null ? m : marker.getJSONObject("model")).toString()).put("cached", marker != null)); }
+        for (JSONObject m : copy) {
+            JSONObject marker = completed(m);
+            out.put(new JSONObject((marker == null ? m : marker.getJSONObject("model")).toString()).put("cached", marker != null));
         }
         return out;
     }
@@ -193,7 +212,13 @@ final class GitHubLibrary {
             .put("hasToken", hasToken).put("tokenPreview", hasToken ? "••••••••" : "").put("isPrivate", r.optBoolean("isPrivate"))
             .put("modelCount", r.getJSONArray("models").length()).put("lastScanAt", r.optString("lastScanAt"));
     }
-    JSONArray repos() throws Exception { JSONArray out = new JSONArray(); for (int i = 0; i < repositories.length(); i++) out.put(sanitized(repositories.getJSONObject(i))); return out; }
+    JSONArray repos() throws Exception {
+        JSONArray out = new JSONArray();
+        synchronized (stateLock) {
+            for (int i = 0; i < repositories.length(); i++) out.put(sanitized(repositories.getJSONObject(i)));
+        }
+        return out;
+    }
     private static long[] stats(File f) { if (f.isFile()) return new long[]{1, f.length()}; long[] total = {0, 0}; File[] list = f.listFiles(); if (list != null) for (File child : list) { long[] s = stats(child); total[0] += s[0]; total[1] += s[1]; } return total; }
     JSONObject cacheStats() throws Exception { long[] s = stats(cache); return new JSONObject().put("fileCount", s[0]).put("totalBytes", s[1]); }
     File asset(String path) throws IOException { return OfflineLibrary.safe(cache, path); }
@@ -350,9 +375,23 @@ final class GitHubLibrary {
         }
         return new JSONObject().put("cached", false).put("cache", cacheStats()).put("removedFiles", count).put("freedBytes", bytes);
     }
+    JSONObject clearModels(Set<String> modelIds) throws Exception {
+        long count = 0, bytes = 0;
+        for (String modelId : modelIds) {
+            if (modelId == null || modelId.isEmpty()) continue;
+            JSONObject part = clear(null, modelId);
+            count += part.getLong("removedFiles");
+            bytes += part.getLong("freedBytes");
+        }
+        return new JSONObject().put("ok", true).put("count", modelIds.size()).put("cached", false)
+            .put("cache", cacheStats()).put("removedFiles", count).put("freedBytes", bytes);
+    }
     void removeRepository(String id) throws Exception {
         repository(id); clear(id, null);
-        JSONArray remaining = new JSONArray(); for (int i = 0; i < repositories.length(); i++) if (!repositories.getJSONObject(i).getString("id").equals(id)) remaining.put(repositories.get(i));
-        repositories = remaining; save();
+        synchronized (stateLock) {
+            JSONArray remaining = new JSONArray();
+            for (int i = 0; i < repositories.length(); i++) if (!repositories.getJSONObject(i).getString("id").equals(id)) remaining.put(repositories.get(i));
+            repositories = remaining; save();
+        }
     }
 }

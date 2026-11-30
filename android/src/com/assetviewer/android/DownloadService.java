@@ -33,6 +33,7 @@ public final class DownloadService extends Service {
         final OfflineLibrary library;
         final DownloadQueue queue;
         final ExecutorService worker = Executors.newSingleThreadExecutor();
+        final ExecutorService downloadWorker = Executors.newSingleThreadExecutor();
         final CopyOnWriteArrayList<Consumer<JSONObject>> listeners = new CopyOnWriteArrayList<>();
         volatile Task task;
         volatile Thread downloadThread;
@@ -86,7 +87,7 @@ public final class DownloadService extends Service {
             if (task.mode.equals("model")) task.reply.accept(error("无法启动前台下载，请检查系统后台运行设置。"));
             state.task = null; stopSelf(); return START_NOT_STICKY;
         }
-        state.worker.execute(() -> {
+        state.downloadWorker.execute(() -> {
             state.downloadThread = Thread.currentThread();
             try {
                 if (!state.queue.running()) throw new InterruptedIOException("下载已中断");

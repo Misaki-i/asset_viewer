@@ -34,9 +34,13 @@
 
   const prefs = loadPrefs();
   if (window.NativeOffline) {
+    let savedKeys = {};
+    try { savedKeys = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); } catch { savedKeys = {}; }
+    if (!savedKeys.theme) prefs.theme = 'dark';
+    if (!savedKeys.bg) prefs.bg = 'dark';
     prefs.persistUpload = true;
     prefs.renderScale = Math.min(prefs.renderScale, 1.5);
-    if (prefs.mode === 'unityfs') prefs.mode = 'viewer';
+    if (!savedKeys.mode || prefs.mode === 'unityfs' || prefs.mode === 'viewer') prefs.mode = 'library';
   }
   let batchState = null;
   let batchRequest = false;
@@ -71,7 +75,7 @@
     quickSearch: '',
     libraryFilter: 'all',
     librarySearch: '',
-    libraryRenderLimit: 60,
+    libraryRenderLimit: window.NativeOffline ? 30 : 60,
     expandedFolders: new Set(),
     folderTreeInitialized: false,
     batchThumbRunning: false,
@@ -215,6 +219,27 @@
     renderInspectorUI();
   }
 
+  function syncAndroidStageUI() {
+    if (!window.NativeOffline) return;
+    window.dispatchEvent(new CustomEvent('android-stage-sync', {
+      detail: {
+        model: state.activeModel,
+        engine: state.activeEngine,
+        inspector: state.inspectorData,
+        activeMotionKey: live2dEngine?.activeMotionKey || '',
+        activeAnimation: spineEngine?.activeAnimation || '',
+        favorited: Boolean(state.activeModel && state.favorites.has(state.activeModel.id)),
+        bg: prefs.bg,
+        theme: prefs.theme,
+        mouseFollow: prefs.mouseFollow,
+        breathing: prefs.breathing,
+        blinking: prefs.blinking,
+        showHitboxes: prefs.showHitboxes,
+        pma: $('set-spine-pma')?.checked ?? prefs.spinePma,
+      },
+    }));
+  }
+
   function applyTheme() {
     document.documentElement.setAttribute('data-theme', prefs.theme);
     const isDark = prefs.theme === 'dark';
@@ -222,6 +247,7 @@
     const sun = document.querySelector('#btn-theme .icon-sun');
     if (moon) moon.hidden = isDark;
     if (sun) sun.hidden = !isDark;
+    syncAndroidStageUI();
   }
 
   function applyBackground() {
@@ -237,6 +263,7 @@
     }
     $('bg-select').value = prefs.bg;
     customPicker.value = prefs.customBg;
+    syncAndroidStageUI();
   }
 
   function syncSpinePma() {
@@ -252,6 +279,7 @@
     button.title = t('spinePmaForModel');
     button.textContent = t(pma ? 'spinePmaOn' : 'spinePmaOff');
     spineEngine?.setOptions({ pma });
+    syncAndroidStageUI();
   }
 
   function setSpinePma(pma) {
@@ -317,6 +345,7 @@
         zoomSpeed: prefs.zoomSpeed || 4,
       });
     }
+    syncAndroidStageUI();
   }
 
   function updateModeHeader() {
@@ -449,13 +478,14 @@
 
     const thumb = document.createElement('div');
     thumb.className = 'model-row-thumb';
-    // Priority: rendered portrait thumbnail (5-10KB WebP) -> local previewUrl (never multi-MB GitHub texture atlas) -> badge
-    const thumbSrc = model.thumbUrl || (model.source !== 'github' ? model.previewUrl : null);
+    // Priority: rendered portrait thumbnail (5-10KB WebP). On Android offline, never decode raw 4K UV texture atlases in gallery cards.
+    const thumbSrc = model.thumbUrl || (!window.NativeOffline && model.source !== 'github' ? model.previewUrl : null);
     if (thumbSrc) {
       const img = document.createElement('img');
       img.src = thumbSrc;
       img.alt = model.name;
       img.loading = 'lazy';
+      img.decoding = 'async';
       img.onerror = () => {
         thumb.textContent = model.engine === 'spine' ? 'SPINE' : 'L2D';
       };
@@ -767,6 +797,7 @@
 
     // Full Library list
     const libList = $('library-list');
+    libList.classList.toggle('is-tree', isTree);
     libList.innerHTML = '';
     const q = state.librarySearch.trim().toLowerCase();
     const filtered = all.filter((m) => {
@@ -783,6 +814,23 @@
     });
 
     if (filtered.length === 0) {
+      if (window.NativeOffline && all.length === 0) {
+        libList.innerHTML = `
+          <div class="android-empty-gallery">
+            <h4>画廊还没有模型</h4>
+            <p>导入本机 Live2D / Spine 模型文件夹或 ZIP，或连接 GitHub 私有库开始离线预览。</p>
+            <div class="android-empty-actions">
+              <button type="button" class="android-pill-btn primary" data-empty-act="files">选择文件 / ZIP</button>
+              <button type="button" class="android-pill-btn" data-empty-act="folder">选择模型目录</button>
+              <button type="button" class="android-pill-btn" data-empty-act="github">连接 GitHub</button>
+            </div>
+          </div>
+        `;
+        libList.querySelector('[data-empty-act="files"]')?.addEventListener('click', () => window.NativeOffline.pick(false));
+        libList.querySelector('[data-empty-act="folder"]')?.addEventListener('click', () => window.NativeOffline.pick(true));
+        libList.querySelector('[data-empty-act="github"]')?.addEventListener('click', () => openSettingsTab('github'));
+        return;
+      }
       libList.innerHTML = `<div class="empty-mini">${state.libraryFilter === 'cached' ? '暂无已缓存的 GitHub 模型，点击任意模型加载后会自动缓存' : '没有匹配的模型'}</div>`;
       return;
     }
@@ -1311,6 +1359,7 @@
     $('stage-status-pill').hidden = true;
     $('inspector-dock').hidden = true;
     $('quick-panel').hidden = true;
+    syncAndroidStageUI();
   }
 
   async function prefetchGitHubModel(model, seq) {
@@ -1416,6 +1465,9 @@
 
   async function loadModel(model, { refreshEntry = false } = {}) {
     if (clearingAllCache) return;
+    if (window.NativeOffline && !state.batchThumbRunning) {
+      document.querySelector('.android-nav [data-panel="stage"]')?.click();
+    }
     const seq = ++state.loadSeq;
     stopBackgroundMotionPrefetch();
     let lastPrefetchError = '';
@@ -1574,6 +1626,7 @@
     if (!state.activeModel || !state.inspectorData) return;
     renderInspectorTarget('sidebar', $('sidebar-inspector-tabs'), $('sidebar-inspector-content'), state.sidebarTab, state.sidebarSearch);
     renderInspectorTarget('quick', $('quick-panel-tabs'), $('quick-panel-content'), state.quickTab, state.quickSearch);
+    syncAndroidStageUI();
   }
 
   async function cleanMotionNames(model) {
@@ -2676,8 +2729,8 @@
 
   let nativeDownloadTimer;
   let nativeDownloadFinished;
-  function applyNativeDownloadStatus(status) {
-    if (status.mode !== 'repository') return;
+  function applyNativeDownloadStatus(status, { initial = false } = {}) {
+    if (!status || status.mode !== 'repository') return;
     repoDownload = { ...status, stop: status.stopRequested };
     $('gh-download-progress').hidden = false;
     $('gh-download-meter').max = Math.max(1, status.total);
@@ -2685,27 +2738,32 @@
     $('gh-download-stop').hidden = !status.running;
     $('gh-download-stop').disabled = Boolean(status.stopRequested);
     $('btn-add-gh-repo').disabled = Boolean(status.running);
-    const summary = t('ghDownloadResult').replace('{done}', status.done).replace('{total}', status.total).replace('{failed}', status.failed.length);
+    const failed = Array.isArray(status.failed) ? status.failed : [];
+    const summary = t('ghDownloadResult').replace('{done}', status.done).replace('{total}', status.total).replace('{failed}', failed.length);
     $('gh-download-status').textContent = status.running
       ? t('ghDownloadRunning').replace('{done}', status.processed).replace('{total}', status.total)
       : summary;
     $('gh-download-detail').textContent = status.running
       ? [status.stopRequested ? t('ghDownloadStop') : '', status.currentName, status.filesTotal ? `${status.filesDone}/${status.filesTotal}` : '', status.file].filter(Boolean).join(' · ')
-      : [status.message, status.status === 'stopped' ? t('ghDownloadStopped') : '', ...status.failed].filter(Boolean).join('\n');
+      : [status.message, status.status === 'stopped' ? t('ghDownloadStopped') : '', ...failed].filter(Boolean).join('\n');
     renderGitHubRepos();
     clearTimeout(nativeDownloadTimer);
     if (status.running && !document.hidden) nativeDownloadTimer = setTimeout(refreshNativeDownload, 1500);
     if (!status.running && nativeDownloadFinished !== status.id) {
       nativeDownloadFinished = status.id;
-      showToast(status.message || summary, status.failed.length || status.status === 'interrupted' ? 'error' : 'success');
+      if (initial) {
+        if (status.status === 'interrupted') showToast(status.message || summary, 'error');
+        return;
+      }
+      showToast(status.message || summary, failed.length || status.status === 'interrupted' ? 'error' : 'success');
       void Promise.all([refreshGitHubStatus(), fetchLibrary(false)]);
     }
   }
-  async function refreshNativeDownload() {
+  async function refreshNativeDownload(options = {}) {
     if (!window.NativeOffline?.backgroundDownloads) return;
     try {
       const response = await fetch('/api/github/download/status');
-      if (response.ok) applyNativeDownloadStatus(await response.json());
+      if (response.ok) applyNativeDownloadStatus(await response.json(), options);
     } catch (error) { console.warn('读取后台下载状态失败', error); }
   }
 
@@ -2725,10 +2783,18 @@
     } finally { repoDownloadPromptPending = false; }
     if (!confirmed) return;
     if (window.NativeOffline?.backgroundDownloads) {
-      const response = await fetch('/api/github/download/start', { method: 'POST', body: JSON.stringify({ repoId: repo.id }) });
-      const status = await response.json();
-      if (!response.ok) throw new Error(status.error || '无法启动后台下载');
-      applyNativeDownloadStatus(status);
+      try {
+        const response = await fetch('/api/github/download/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ repoId: repo.id }),
+        });
+        const status = await response.json();
+        if (!response.ok) throw new Error(status.error || '无法启动后台下载');
+        applyNativeDownloadStatus(status);
+      } catch (error) {
+        showToast(error.message || '无法启动后台下载', 'error');
+      }
       return;
     }
     const batch = { running: true, stop: false, done: 0, failed: [], currentId: null };
@@ -2761,12 +2827,12 @@
       batch.running = false;
       batch.currentId = null;
       $('gh-download-stop').hidden = true;
-      $('btn-add-gh-repo').disabled = false;
       await refreshGitHubStatus();
       await fetchLibrary(false);
       const summary = t('ghDownloadResult').replace('{done}', batch.done).replace('{total}', models.length).replace('{failed}', batch.failed.length);
       $('gh-download-status').textContent = summary;
       $('gh-download-detail').textContent = [batch.stop ? t('ghDownloadStopped') : '', ...batch.failed].filter(Boolean).join('\n');
+      $('btn-add-gh-repo').disabled = false;
       showToast(summary, batch.failed.length ? 'error' : 'success');
     }
   }
@@ -2842,6 +2908,8 @@
           renderGitHubRepos();
           renderModelLists();
           showToast('已移除仓库及缓存', 'success');
+        } else {
+          showToast(data.error || '移除仓库失败', 'error');
         }
       });
 
@@ -3085,26 +3153,46 @@
     state.batchThumbAbort = false;
     let okCount = 0;
 
+    const nextFrames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (window.NativeOffline) {
+      document.body.classList.add('android-batch-thumbs');
+      await nextFrames();
+      live2dEngine?.resize();
+      spineEngine?.resize();
+    }
+
     try {
       for (let i = 0; i < targets.length; i++) {
         if (state.batchThumbAbort) break;
         const m = targets[i];
         btn.textContent = `停止 (${i + 1}/${targets.length})`;
         await loadModel(m);
-        await new Promise((r) => setTimeout(r, 260));
+        await nextFrames();
+        await new Promise((r) => setTimeout(r, 200));
         if (state.batchThumbAbort) break;
-        const saved = await saveModelThumbnail(m, 'auto', true);
+        let saved = await saveModelThumbnail(m, 'auto', true);
+        if (!saved && !state.batchThumbAbort) {
+          await nextFrames();
+          await new Promise((r) => setTimeout(r, 280));
+          saved = await saveModelThumbnail(m, 'auto', true);
+        }
         if (saved) okCount += 1;
       }
       showToast(
         state.batchThumbAbort
           ? `已停止批量生成，本次生成 ${okCount} 张缩略图`
           : `批量生成完成：已保存 ${okCount} 张角色缩略图`,
-        'success'
+        okCount > 0 ? 'success' : 'error'
       );
     } finally {
       state.batchThumbRunning = false;
       state.batchThumbAbort = false;
+      if (window.NativeOffline) {
+        document.body.classList.remove('android-batch-thumbs');
+        if (document.body.dataset.mobilePanel === 'library') {
+          unloadCurrentModel();
+        }
+      }
       btn.textContent = t('genThumbsBtn');
     }
   }
@@ -3154,6 +3242,7 @@
         state.favorites = new Set(data.favorites || []);
         $('st-favorite').classList.toggle('favorited', state.favorites.has(id));
         renderModelLists();
+        syncAndroidStageUI();
         showToast(data.favorited ? '已添加到收藏' : '已取消收藏');
       }
     } catch {
@@ -3296,7 +3385,10 @@
     $('btn-pick-folder').addEventListener('click', () => $('input-folder').click());
     $('btn-pick-files').addEventListener('click', () => $('input-files').click());
     $('btn-empty-pick').addEventListener('click', () => $('input-files').click());
-    $('btn-empty-library').addEventListener('click', () => switchMode('library'));
+    $('btn-empty-library').addEventListener('click', () => {
+      switchMode('library');
+      document.querySelector('.android-nav [data-panel="library"]')?.click();
+    });
     $('btn-open-library-inline').addEventListener('click', () => switchMode('library'));
     $('btn-open-github-inline').addEventListener('click', () => openSettingsTab('github'));
 
@@ -3402,13 +3494,13 @@
     // Library search, filters & folder tree view
     $('library-search').addEventListener('input', (e) => {
       state.librarySearch = e.target.value;
-      state.libraryRenderLimit = 60;
+      state.libraryRenderLimit = window.NativeOffline ? 30 : 60;
       renderModelLists();
     });
     document.querySelectorAll('.filter-pill').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.libraryFilter = btn.dataset.filter;
-        state.libraryRenderLimit = 60;
+        state.libraryRenderLimit = window.NativeOffline ? 30 : 60;
         document.querySelectorAll('.filter-pill').forEach((b) => b.classList.toggle('active', b === btn));
         renderModelLists();
       });
@@ -3597,6 +3689,8 @@
         renderGitHubRepos();
         renderModelLists();
         showToast('已清空 GitHub 本地缓存', 'success');
+      } else {
+        showToast(data.error || '清空缓存失败', 'error');
       }
     });
 
@@ -3716,9 +3810,34 @@
     initQuickPanelInteractions();
     applyLayoutAndSettingsUI();
     if (window.NativeOffline) {
+      window.NativeOffline.stageActions = {
+        playLive2DMotion(group, index) {
+          if (!live2dEngine) return;
+          live2dEngine.playMotion(group, index, { repeat: true });
+          renderInspectorUI();
+        },
+        playSpineAnimation(name) {
+          if (!spineEngine) return;
+          spineEngine.playAnimation(name);
+          renderInspectorUI();
+        },
+        openInspectorTab(tabId) {
+          state.sidebarTab = tabId;
+          renderInspectorUI();
+        },
+        setBackground(bg) {
+          prefs.bg = bg;
+          savePrefs();
+          applyBackground();
+        },
+        resizeEngines() {
+          if (state.activeEngine === 'live2d' && live2dEngine) live2dEngine.resize();
+          if (state.activeEngine === 'spine' && spineEngine) spineEngine.resize();
+        },
+      };
       window.addEventListener('android-download-state', ({ detail }) => applyNativeDownloadStatus(detail));
       document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshNativeDownload(); });
-      void refreshNativeDownload();
+      void refreshNativeDownload({ initial: true });
       window.NativeOffline.bindGestures(live2dCanvas, live2dEngine);
       window.NativeOffline.bindGestures(spineCanvas, spineEngine);
       window.addEventListener('android-github-progress', ({ detail }) => {

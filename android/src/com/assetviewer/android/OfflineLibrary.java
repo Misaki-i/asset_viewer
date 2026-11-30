@@ -263,6 +263,11 @@ public class OfflineLibrary {
                 github.removeRepository(path.split("/")[4]); result = state().put("repos", github.repos()).put("cache", github.cacheStats());
             } else if (path.equals("/api/github/cache/clear") && method.equals("POST")) {
                 result = github.clear(data.has("repoId") ? data.getString("repoId") : null, null);
+            } else if (path.equals("/api/models/clear-cache-batch") && method.equals("POST")) {
+                JSONArray raw = data.optJSONArray("modelIds");
+                Set<String> ids = new LinkedHashSet<>();
+                if (raw != null) for (int i = 0; i < raw.length(); i++) ids.add(raw.getString(i));
+                result = github.clearModels(ids).put("models", catalog(false));
             } else if (path.matches("/api/models/[^/]+/cache") && method.equals("DELETE")) {
                 result = github.clear(null, path.split("/")[3]);
             } else if (path.matches("/api/models/[^/]+/prefetch") && method.equals("POST")) {

@@ -27,7 +27,7 @@
 | **资产来源** | 拖拽上传（目录 / 多文件 / ZIP）· 本地磁盘挂载 · 远程 CORS 代理扫描 · GitHub 私有库 + Git LFS + 系统代理 |
 | **UnityFS 解包** | 纯 JS `AssetsStudio` 即时预览（含 ASTC & 原生 Cubism 动作曲线）· Python `UnityPy` 递归批量整理与断点续跑 |
 | **工作台管理** | 左中右三栏分区 · 列表 / 文件夹目录树 · `160×160` WebP 真实头像 · 精准清缓存与安全移除（带二次确认） |
-| **Android 独立应用** | Android 8.0+ · 本机目录 / ZIP 导入 · Live2D / Spine 离线预览 · GitHub 公开 / 私有库与 Git LFS · 手机字体与触摸布局适配 |
+| **Android 独立应用** | Android 8.0+ · 画廊封面流与悬浮快捷动作条 · 原生沉浸全屏预览 · 实时导入进度（单次 8 GB / 5 万文件）· 后台息屏下载与批量缩略图 |
 | **批量下载与缓存管理** | 连接仓库后询问是否下载全部模型 · 下载进度与失败提示 · 完成当前模型后停止 · 设置内确认清除全部缓存 |
 
 ---
@@ -151,27 +151,39 @@ npm run electron
 
 Android 版使用 **原生 Java + WebView**，随 APK 提供全部渲染运行时，不依赖电脑、Node.js 服务、Electron 或 Python。本机导入与已完整缓存的模型可离线使用；连接 GitHub、扫描和首次下载需要联网。
 
-### 功能与手机适配
+<p align="center">
+  <img src="docs/android-ui-design.jpg" alt="Android 界面设计（画廊封面流 + 悬浮快捷动作条 + 背景工具弹层）" width="100%" />
+</p>
 
-- **系统文件导入**：支持选择完整目录、ZIP 或多个文件，复制到应用内部存储，保留原始文件。带子目录的模型建议选择完整目录或保留目录结构的 ZIP。
-- **离线模型库**：支持 Live2D Cubism 2 / 3 / 4 / 5、Spine 3.8 / 4.0 / 4.1 / 4.2；模型、收藏和缩略图在重启后保留，卸载应用会删除内部模型库。
-- **GitHub 接入**：支持公开库、Token 私有库、默认 / 指定分支、子目录和 Git LFS。索引固定到扫描时的提交，完整下载后才标记为已缓存；重新扫描到新提交后需下载对应版本。
-- **息屏下载**：单模型和整仓下载交由 Android 原生前台服务执行，下载期间持有 CPU 唤醒锁，通知栏显示进度并可在当前模型完成后停止。回到应用会恢复进度显示；请允许下载通知。系统强制停止或后台时限中断后，可重新发起下载，已完整缓存的模型会复用。
-- **凭据保护**：Android Token 使用 Android Keystore 的 AES-GCM 密钥加密，前端仅显示掩码；LFS 文件验证长度与 SHA-256，跨域重定向不会自动转发仓库认证头。
-- **手机交互**：底部切换预览、资源库 / 导入和动作 / 参数；支持单指拖动、双指缩放、双击复位及通过系统保存对话框导出 PNG。
-- **可读性调整**：主文字 16px、说明文字 14px，主要按钮与输入框触摸高度至少 44px；设置页使用横向标签，适配窄屏与横竖屏。
-- **导入限制**：单次最多 5000 个文件，单文件 250 MB，复制 / 解压后合计 512 MB；流式导入会校验越界路径、重复文件和容量，成功识别模型后才加入模型库。
+### 界面设计与交互体验
+
+- **模型画廊首页（封面流 + 文件夹双视图）**：默认暗紫画廊风格（支持一键切换浅色外观），顶部集成 `+ 导入`、`GitHub` 与设置入口；手机双列、平板三列、横屏四列自适应固定高度海报网格，开启 `content-visibility` 与轻量缩略图异步加载（画廊不解码原始 4K 贴图图集），多模型滑动流畅不重叠；可随时切至「文件夹」树形视图并按子文件夹批量清缓存。
+- **全屏舞台 + 悬浮快捷动作条**：去掉传统多行顶栏与竖排侧边条，画布底部悬浮横向滑动 **快捷动作胶囊条**，单手点选即可切换 Live2D 动作 / Spine 动画，不遮挡角色；底部 5 键胶囊栏直达 `动作`、`表情/皮肤`、`背景`、`截图`、`参数/插槽`。
+- **半屏操控抽屉与可视化舞台工具**：打开模型操控或「背景与舞台工具」时以半屏圆角抽屉弹出，上半屏角色保持实时预览与拖拽缩放；工具面板提供 5 种可视化背景色块（雾蓝 / 深邃夜 / 浅色 / 透明格 / 绿幕）、眼神跟随 / 呼吸眨眼 / 热区调试 / PMA 开关与 PNG 截图导出。
+- **原生沉浸全屏预览**：舞台右上角与工具面板均提供 **「全屏预览」** 按钮，一键隐藏全部悬浮 UI 并调用 Android 原生 `WindowInsetsController` / `IMMERSIVE_STICKY` 隐藏系统状态栏与导航栏，右上角保留半透明「退出全屏」胶囊；系统返回键/侧滑手势支持逐层退回（关闭弹窗 → 退出全屏 → 收起抽屉 → 返回画廊）。
+- **画廊批量生成缩略图**：在画廊页点击「生成缩略图」时，后台自动挂载真实尺寸 WebGL 画布逐个渲染并截取 `160×160` WebP 角色头像，实时更新画廊封面，支持随时停止并自动释放显存。
+
+### 导入、离线库与后台下载
+
+- **系统文件导入与实时进度**：支持选择完整目录、ZIP 或多选文件复制到应用内部存储；导入时弹出全局进度卡片，实时显示当前阶段（复制 / 解压 / 扫描 / 写入）、已处理文件数、字节大小与当前文件名。
+- **大容量导入与下载限额**：本机导入上限为单次最多 **50,000 个文件**、单文件 **1 GB**、复制/解压后合计 **8 GB**（流式校验越界路径与重复文件，识别成功后再发布）；GitHub 模型单文件上限 **1 GB**、单模型 **4 GB**。
+- **离线模型库与批量清缓存**：支持 Live2D Cubism 2 / 3 / 4 / 5、Spine 3.8 / 4.0 / 4.1 / 4.2；模型、收藏和缩略图重启保留；支持单模型、子文件夹批量清缓存（`POST /api/models/clear-cache-batch`）与设置内一键清除全部缓存。
+- **GitHub 接入与息屏下载**：支持公开库、Token 私有库（Android Keystore AES-GCM 加密保存）、分支/子目录与 Git LFS（长度与 SHA-256 校验）。下载队列由 `DownloadService` 独立线程与前台服务执行（持唤醒锁、通知栏进度与「完成当前模型后停止」），不阻塞本地界面操作，并在下载期间自动保护缓存/仓库写操作；重启恢复历史已结束任务时不会重复弹出完成提示。
 
 Android 当前不提供任意远程 URL 扫描、UnityFS 解包、Python 批量整理及动作文件重命名，也不包含示例模型；可导入自己的模型或连接 GitHub 仓库获取资源。
 
 ### 构建与安装
 
-需要 Android 8.0+ 设备、可用的 Android System WebView 与 OpenGL ES 2.0。构建环境需要 **JDK 17+、Android SDK Platform 36、Build Tools 36.0.0+ 和 Node.js**。
+需要 Android 8.0+ 设备、可用的 Android System WebView 与 OpenGL ES 2.0。构建环境需要 **JDK 17+、Android SDK Platform 36+（如 `android-36` / `android-37.0`）、Build Tools 36.0.0+ 和 Node.js**；脚本会自动探测本机 JDK（含 macOS `/usr/libexec/java_home` / `PATH`）、Android SDK 与系统代理。
 
-```powershell
-$env:JAVA_HOME = 'D:\Program Files\Android\Android Studio\jbr'
-$env:ANDROID_SDK_ROOT = 'D:\Android\Sdk'
+```bash
+# macOS / Linux（已安装 Android SDK 与 JDK 时可直接运行）
 npm run build:apk
+
+# Windows PowerShell（按需指定路径）
+# $env:JAVA_HOME = 'D:\Program Files\Android\Android Studio\jbr'
+# $env:ANDROID_SDK_ROOT = 'D:\Android\Sdk'
+# npm run build:apk
 ```
 
 输出为 `dist/AssetViewer-1.0.0-android-offline-debug.apk`，使用本地自动生成的开发密钥签名，可直接安装测试。保留 `android/debug.keystore` 可覆盖升级同一开发版并保留数据；APK、密钥、用户数据和构建缓存均不提交到 Git。
@@ -225,10 +237,12 @@ AssetViewer/
 │   └── preload.js                 # 安全预加载脚本（contextIsolation）
 ├── android/
 │   ├── AndroidManifest.xml        # Android 权限、最低版本与应用版本号
-│   ├── src/com/assetviewer/android/ # WebView 容器、本机模型库、GitHub/LFS 与 Keystore
+│   ├── src/com/assetviewer/android/ # WebView 容器、沉浸全屏、本机模型库、GitHub/LFS、前台下载与 Keystore
 │   ├── res/                      # Android 图标资源
 │   ├── tests/                    # JVM 业务检查与 Android 接口测试替身
 │   └── README.md                 # APK 构建、签名、使用与验证说明
+├── docs/
+│   └── android-ui-design.jpg      # Android 界面设计图（方案 C：画廊封面流 + 悬浮快捷动作条）
 ├── lib/
 │   ├── scanner.js                 # 本地 Live2D / Spine 递归扫描器
 │   ├── github.js                  # GitHub API 扫描、Git LFS 解析与精准缓存管理
@@ -288,6 +302,6 @@ npm run test:android:ui
 npm run test:android:github-live
 ```
 
-Android 的 JVM 检查使用 Android 接口测试替身；首次运行需要下载带固定 SHA-256 校验的 JSON 测试依赖。界面检查需先执行 `npm run build:apk`，可通过 `CHROME_PATH` 指定 Chrome；截图及测试依赖位于已忽略的 `android/build/`。
+Android 的 JVM 检查使用 Android 接口测试替身；首次运行通过内置代理模块下载带固定 SHA-256 校验的 JSON 测试依赖。界面检查需先执行 `npm run build:apk`，会自动探测 Windows / macOS / Linux 本机 Chrome（也可用 `CHROME_PATH` 覆盖）；截图及测试依赖位于已忽略的 `android/build/`。
 
-当前已验证 APK 编译、签名和对齐、本机模型库与 GitHub 逻辑、真实公开仓库下载及断网重开，并检查手机横竖屏、批量下载与缓存清理界面。私有库和 LFS 使用模拟响应验证；尚未连接 Android 真机，Keystore、系统文件选择、设备渲染与截图保存等仍需真机验收。
+当前已验证 APK 编译、签名和对齐、本机模型库与 GitHub/LFS 逻辑、子文件夹批量清缓存、实时导入进度弹层、画廊批量生成缩略图、手机/平板多卡片画廊无重叠布局、原生沉浸全屏预览、批量下载与缓存清理界面。

@@ -105,6 +105,8 @@ public final class GitHubLibraryTest {
             JSONObject cleared = call(reopened, "/api/models/" + live + "/cache", "DELETE", null);
             check(cleared.getLong("removedFiles") > 0, "Per-model cache cleanup frees storage");
             check(call(reopened, "/api/models/" + spine + "/prefetch", "POST", null).getJSONObject("model").getBoolean("cached"), "Clearing one model preserves another model cache");
+            JSONObject batchCleared = call(reopened, "/api/models/clear-cache-batch", "POST", new JSONObject().put("modelIds", new JSONArray().put(spine)));
+            check(batchCleared.getLong("removedFiles") > 0 && batchCleared.getJSONObject("cache").getLong("totalBytes") == 0, "Batch folder cache cleanup clears specified models");
             JSONObject failed = new JSONObject(reopened.request("/api/models/" + live + "/prefetch", "POST", ""));
             check(failed.getInt("status") == 400, "Offline cache miss returns actionable error");
             fixture.offline = false; fixture.corrupt = true;
