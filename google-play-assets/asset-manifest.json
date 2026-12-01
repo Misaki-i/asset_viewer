@@ -1,0 +1,262 @@
+{
+  "preparedDate": "2026-12-01",
+  "applicationId": "com.assetviewer.android",
+  "artworkChecksPassed": true,
+  "submissionReady": false,
+  "blockers": [
+    "Production AAB and upload signing are not configured in this asset task.",
+    "Real developer identity, working support email and hosted privacy URL are required.",
+    "In-app privacy access, runtime licensing, declarations and release-device testing remain to be completed."
+  ],
+  "captureMethod": "Actual shipped Android web UI and Spine renderer in local Chromium, with a simulated native storage bridge and self-created imported demo content. Not physical-device screenshots.",
+  "assets": [
+    {
+      "file": "icon/icon-512.png",
+      "width": 512,
+      "height": 512,
+      "format": "PNG RGBA 32-bit",
+      "bytes": 22948,
+      "sha256": "31301655e703af8454620906de453e1f60e8a795d031657c3ae9c3dc651c6ac9"
+    },
+    {
+      "file": "icon/master-1024.png",
+      "width": 1024,
+      "height": 1024,
+      "format": "PNG RGBA 32-bit",
+      "bytes": 103827,
+      "sha256": "cd69cc2870fb38067ae52f57f694f465182d50882bc531c32564f2db53147de9"
+    },
+    {
+      "file": "feature-graphic/zh-CN-1024x500.png",
+      "width": 1024,
+      "height": 500,
+      "format": "PNG RGB 24-bit",
+      "bytes": 154078,
+      "sha256": "e0aa93f9cc86c308a2762fda95df2c16f1bf22706f989bf7a02ebd881d5ba28f"
+    },
+    {
+      "file": "screenshots/zh-CN/01-gallery.png",
+      "width": 1080,
+      "height": 1920,
+      "format": "PNG RGB 24-bit",
+      "bytes": 710763,
+      "sha256": "9507b9cb14aad02aeb763ddc819a4c8cf2fae1b93243c8ab12ccf11866509328"
+    },
+    {
+      "file": "screenshots/raw/zh-CN-01-gallery.png",
+      "width": 1080,
+      "height": 1920,
+      "format": "PNG RGB 24-bit",
+      "bytes": 389255,
+      "sha256": "0701dcf2ddb76623e41cb8833b6a0af30ae2c5a2bf722ac641c03e2eb4488612"
+    },
+    {
+      "file": "screenshots/zh-CN/02-preview.png",
+      "width": 1080,
+      "height": 1920,
+      "format": "PNG RGB 24-bit",
+      "bytes": 460237,
+      "sha256": "c1dc7021842374d140bcc7091cfab29c6bb4b948e3beff357628acbdcbb05ed4"
+    },
+    {
+      "file": "screenshots/raw/zh-CN-02-preview.png",
+      "width": 1080,
+      "height": 1920,
+      "format": "PNG RGB 24-bit",
+      "bytes": 189584,
+      "sha256": "e0acd2bf0f69b8b5789a3d5b5e9f45cfb2aca3bb403e2b83d97b8a34898e4206"
+    },
+    {
+      "file": "screenshots/zh-CN/03-motions.png",
+      "width": 1080,
+      "height": 1920,
+      "format": "PNG RGB 24-bit",
+      "bytes": 434116,
+      "sha256": "0547bcc4b05b39b5ce53f6abfb085edeeb64225e1d064154decefecd01901cf0"
+    },
+    {
+      "file": "screenshots/raw/zh-CN-03-motions.png",
+      "width": 1080,
+      "height": 1920,
+      "format": "PNG RGB 24-bit",
+      "bytes": 145228,
+      "sha256": "f5d3c34075955d14934d8462ec97c31739db9168cb9f98f75bf7310e8521c523"
+    },
+    {
+      "file": "screenshots/zh-CN/04-tools.png",
+      "width": 1080,
+      "height": 1920,
+      "format": "PNG RGB 24-bit",
+      "bytes": 526244,
+      "sha256": "4824ef6cc0c45d507afa0cefa467b32e5c94d844e368b59892e008b0486553bf"
+    },
+    {
+      "file": "screenshots/raw/zh-CN-04-tools.png",
+      "width": 1080,
+      "height": 1920,
+      "format": "PNG RGB 24-bit",
+      "bytes": 263911,
+      "sha256": "3d5e783afcbbcb9b320da274db67d25ba6166400f545d237ec04bd1ef06da9fb"
+    },
+    {
+      "file": "screenshots/zh-CN/05-github.png",
+      "width": 1080,
+      "height": 1920,
+      "format": "PNG RGB 24-bit",
+      "bytes": 512284,
+      "sha256": "33bdd645473b65bce2320ac247216eef68aaa712c80b89d2d8b97c7234cbe824"
+    },
+    {
+      "file": "screenshots/raw/zh-CN-05-github.png",
+      "width": 1080,
+      "height": 1920,
+      "format": "PNG RGB 24-bit",
+      "bytes": 225087,
+      "sha256": "6e2a5ff56a85699a40a679b955469fd29d3857defc9d7aefe31e131bfc9d309d"
+    },
+    {
+      "file": "feature-graphic/en-US-1024x500.png",
+      "width": 1024,
+      "height": 500,
+      "format": "PNG RGB 24-bit",
+      "bytes": 151611,
+      "sha256": "5f2a839b8bdfafe032b917490c8b8cf4d262c87b7a8407e4302d2b9375e534f5"
+    },
+    {
+      "file": "screenshots/en-US/01-gallery.png",
+      "width": 1080,
+      "height": 1920,
+      "format": "PNG RGB 24-bit",
+      "bytes": 708647,
+      "sha256": "79e2bffee0b94c616db67617a3bb3c62f8be3206740bb59a70365406e7b2bceb"
+    },
+    {
+      "file": "screenshots/raw/en-US-01-gallery.png",
+      "width": 1080,
+      "height": 1920,
+      "format": "PNG RGB 24-bit",
+      "bytes": 384443,
+      "sha256": "8e70ac4ea5d1d6304f4c0179899e8d675be91f0411a79812e035897ad7d70d72"
+    },
+    {
+      "file": "screenshots/en-US/02-preview.png",
+      "width": 1080,
+      "height": 1920,
+      "format": "PNG RGB 24-bit",
+      "bytes": 459549,
+      "sha256": "9b101d63d17b1e184745500b43bcdf1a2d122c8ec877152e5b8d4bc5798fe826"
+    },
+    {
+      "file": "screenshots/raw/en-US-02-preview.png",
+      "width": 1080,
+      "height": 1920,
+      "format": "PNG RGB 24-bit",
+      "bytes": 189597,
+      "sha256": "a1bb314fbf276e89436a41f1e1cd1486e2f6c4053c4870e806941c20d7b2f507"
+    },
+    {
+      "file": "screenshots/en-US/03-motions.png",
+      "width": 1080,
+      "height": 1920,
+      "format": "PNG RGB 24-bit",
+      "bytes": 440146,
+      "sha256": "699710b048a58a6de184b8e972f38db323bfbcdbcb3fb2292c2d7f4862127c96"
+    },
+    {
+      "file": "screenshots/raw/en-US-03-motions.png",
+      "width": 1080,
+      "height": 1920,
+      "format": "PNG RGB 24-bit",
+      "bytes": 148414,
+      "sha256": "00e05ae9fb39a8c5a2723bcecba6a21f014af4171ed93ba6a2d0ffafc43eb980"
+    },
+    {
+      "file": "screenshots/en-US/04-tools.png",
+      "width": 1080,
+      "height": 1920,
+      "format": "PNG RGB 24-bit",
+      "bytes": 524432,
+      "sha256": "b4fbbe84961089943b70ce42fbd72522d9419870c076f2a0ef2b06cce8faadaf"
+    },
+    {
+      "file": "screenshots/raw/en-US-04-tools.png",
+      "width": 1080,
+      "height": 1920,
+      "format": "PNG RGB 24-bit",
+      "bytes": 263896,
+      "sha256": "b02e6aef9b1f03d31d2ff416e84a410f01248070f4bd627ec1e7a89a7fbcbadf"
+    },
+    {
+      "file": "screenshots/en-US/05-github.png",
+      "width": 1080,
+      "height": 1920,
+      "format": "PNG RGB 24-bit",
+      "bytes": 495977,
+      "sha256": "17dca7381460e9e2479d29b63faafd012193ce0ac68d3933eaa61e4cb9b3a8cd"
+    },
+    {
+      "file": "screenshots/raw/en-US-05-github.png",
+      "width": 1080,
+      "height": 1920,
+      "format": "PNG RGB 24-bit",
+      "bytes": 198001,
+      "sha256": "7c36e1d6becee33d293f98315adef9e7d6af465faf979a753fb89b7983e7fe32"
+    },
+    {
+      "file": "preview/contact-sheet.png",
+      "width": 1600,
+      "height": 770,
+      "format": "PNG RGB 24-bit",
+      "bytes": 258685,
+      "sha256": "57c8c6fa901b1d6d8c6fadeac98530d6929d0ecd59370f3e58027d390400677d"
+    },
+    {
+      "file": "icon-concepts/01-clay-toy.png",
+      "width": 1254,
+      "height": 1254,
+      "format": "PNG RGB 24-bit",
+      "bytes": 2187737,
+      "sha256": "304320ed594cabfb7f44d080614974b135ec8cc751156ae7d8f26d8f7849545b"
+    },
+    {
+      "file": "icon-concepts/02-holographic-glass.png",
+      "width": 1254,
+      "height": 1254,
+      "format": "PNG RGB 24-bit",
+      "bytes": 1866161,
+      "sha256": "c2297d5bd56bcff3983321f495751dbd5dc1aeb4e944babb5b43a123a5bbb784"
+    },
+    {
+      "file": "icon-concepts/03-anime-enamel.png",
+      "width": 1254,
+      "height": 1254,
+      "format": "PNG RGB 24-bit",
+      "bytes": 1721348,
+      "sha256": "feeae2774d6d78ca89572eeec9cdecca0d4df017ae46b9adafe8517b58fd011e"
+    },
+    {
+      "file": "icon-concepts/04-titanium-mesh.png",
+      "width": 1254,
+      "height": 1254,
+      "format": "PNG RGB 24-bit",
+      "bytes": 2203052,
+      "sha256": "320de6270ef40f0957bf4a5e77a7808a8fefd6a7dc001dbff2dbf2c598236c0a"
+    },
+    {
+      "file": "icon-concepts/05-paper-sculpture.png",
+      "width": 1254,
+      "height": 1254,
+      "format": "PNG RGB 24-bit",
+      "bytes": 2528311,
+      "sha256": "cfc55645cffc6ce348ac3cfce53e450ddcb945b2654169f58874c379fc1c8ed7"
+    },
+    {
+      "file": "icon-concepts/comparison.png",
+      "width": 1840,
+      "height": 840,
+      "format": "PNG RGB 24-bit",
+      "bytes": 870315,
+      "sha256": "91ca86edb2bf6be9e51810ef71bbd83d9b623677a5e74485be2233dd0fab4518"
+    }
+  ]
+}

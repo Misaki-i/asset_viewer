@@ -1,0 +1,15 @@
+{
+  "title": "AssetViewer 模型预览",
+  "shortDescription": "导入 Live2D 与 Spine 模型，触摸预览、切换动画，连接 GitHub 并缓存后离线查看。",
+  "fullDescription": "把你的模型带到手机上。AssetViewer 是面向模型创作者、动画设计师与模型爱好者的本机预览工具。\n\n【管理自己的模型】\n通过 Android 系统文件选择器导入完整模型目录、ZIP 或多个文件，保留模型引用关系。画廊封面与搜索筛选，让资源更容易找到；也可查看文件夹结构和收藏模型。\n\n【Live2D 与 Spine 实时预览】\n支持 Live2D Cubism 2 / 3 / 4 / 5，以及 Spine 3.8 / 4.0 / 4.1 / 4.2。拖动平移、双指缩放、双击复位，并可进入沉浸全屏。模型能否正确预览取决于其格式、版本和资源完整性。\n\n【切换动作与检视细节】\n切换 Live2D 动作与表情、调整参数和部件；切换 Spine 动画与皮肤、检视插槽。动作和工具面板与模型预览同屏，支持背景切换和 PNG 截图导出。具体控制项随模型类型而变化。\n\n【按需连接 GitHub】\n连接公开仓库，或使用具有仓库 Contents 只读权限的 Token 连接私有仓库。支持分支、子目录与 Git LFS。可选择按需下载，或一次下载整仓模型。下载状态在应用中显示，也可在当前模型完成后停止后续下载。\n\n【完整缓存后离线查看】\n本机导入与已完整缓存的模型无需电脑服务即可离线预览。GitHub 连接、扫描和首次下载需要联网。系统省电限制、断网或系统终止应用可能中断后台下载；已完成的缓存会保留。\n\n【本机数据管理】\n模型、收藏与设置保存在设备上。GitHub Token 使用 Android Keystore 加密保存；提供模型缓存管理和需要确认的清除全部缓存操作。\n\n使用说明\n• 需要 Android 8.0 或更新版本，以及可用的 Android System WebView。\n• 这是模型预览工具，不是模型制作工具。\n• 应用不内置示例角色或模型，商店截图中的猫咪是自行导入的演示素材。\n• 请仅导入或下载你有权使用的模型。\n• Android 版不提供桌面端的 UnityFS 解包、任意远程 URL 扫描或 Python 批处理功能。\n• AssetViewer 不隶属于 Live2D、Esoteric Software 或 GitHub。相关名称用于说明兼容格式或接入服务。",
+  "releaseNotes": "• Android 独立模型预览与画廊管理\n• 本机目录与 ZIP 导入\n• GitHub 仓库接入及完整模型缓存\n• 动画切换、背景工具与 PNG 导出",
+  "suggestedCategory": "ART_AND_DESIGN",
+  "suggestedTags": ["Art & design", "Tools"],
+  "screenshotAltText": [
+    "深色模型画廊，显示猫咪演示模型封面、搜索和格式筛选。",
+    "Spine 猫咪演示模型实时预览，下方提供动画与舞台快捷操作。",
+    "动画控制面板与模型同屏，列出 Idle、Sway 和 Bounce 动画。",
+    "背景与舞台工具面板，提供背景切换、视图调整和 PNG 导出。",
+    "GitHub 仓库设置，可输入仓库信息并按需提供私有仓库 Token。"
+  ]
+}

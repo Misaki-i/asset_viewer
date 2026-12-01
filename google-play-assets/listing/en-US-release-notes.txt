@@ -1,0 +1,4 @@
+• Standalone Android model preview and gallery
+• Local folder and ZIP import
+• GitHub repository access and full model caching
+• Animation controls, stage backgrounds and PNG export

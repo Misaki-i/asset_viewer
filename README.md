@@ -215,6 +215,21 @@ Android 的文件访问、GitHub、凭据与缓存由 Java 层实现，手机布
 
 ---
 
+## Google Play 上架素材
+
+素材集中在 [google-play-assets/](google-play-assets/README.md)，包括中英文各五张 1080×1920 商店图、512px 商店图标与 1024px 母版、中英文 1024×500 宣传横幅、商店文案、隐私政策和支持页草稿，以及审核访问说明、演示模型和提审清单。
+
+另提供 [五款图标候选对比](google-play-assets/icon-concepts/README.md)：3D 潮玩、全息玻璃、动漫珐琅、钛金属科技、立体折纸。原图和生成提示词均保留，尚未替换当前正式图标。
+
+发布前需完成真实开发者及支持邮箱配置、隐私政策公开托管与应用内入口、正式 AAB / 上传签名、运行时许可核对及真机测试，详见 [发布清单](google-play-assets/release/launch-checklist.md)。素材已准备不代表安装包已具备提审条件。
+
+```bash
+node google-play-assets/source/validate-assets.js  # 校验图片与文案，更新素材清单
+node google-play-assets/source/pack-assets.js      # 重建素材整包 ZIP
+```
+
+---
+
 ## 桌面端打包
 
 ```bash

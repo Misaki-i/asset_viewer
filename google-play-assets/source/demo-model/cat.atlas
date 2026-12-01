@@ -1,0 +1,7 @@
+cat.png
+size: 512,512
+filter: Linear,Linear
+pma: false
+cat
+  bounds: 0,0,512,512
+  offsets: 0,0,512,512

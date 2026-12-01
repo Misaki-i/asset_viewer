@@ -1,0 +1,28 @@
+Bring your own models to your phone. AssetViewer is a local preview workspace for model creators, animation designers and model enthusiasts.
+
+YOUR MODEL LIBRARY
+Import complete model folders, ZIP archives or multiple files through the Android system file picker. Browse cover cards, search and filter models, explore folder structures and keep favorites.
+
+LIVE2D AND SPINE PREVIEW
+Supports Live2D Cubism 2 / 3 / 4 / 5 and Spine 3.8 / 4.0 / 4.1 / 4.2. Drag to pan, pinch to zoom, double-tap to reset and enter immersive fullscreen. Rendering depends on the model format, version and completeness of its resources.
+
+MOTION AND STAGE CONTROLS
+Switch Live2D motions and expressions, adjust parameters and parts, or switch Spine animations and skins and inspect slots. Keep controls alongside the model preview, choose a background and export PNG screenshots. Available controls vary by model type.
+
+OPTIONAL GITHUB CONNECTION
+Connect public repositories, or supply a token with read-only Contents access for a private repository. Branches, subdirectories and Git LFS are supported. Download models on demand or download an entire repository's models. View progress and stop remaining downloads after the current model finishes.
+
+OFFLINE AFTER CACHING
+Imported files and fully cached models can be previewed without a computer service. Connecting to GitHub, scanning and initial downloads require internet access. Device power restrictions, lost connectivity or system termination may interrupt background transfers; completed caches are retained.
+
+LOCAL DATA CONTROLS
+Models, favorites and settings are stored on your device. GitHub tokens are encrypted using Android Keystore. Manage individual model caches or confirm before clearing all caches.
+
+PLEASE NOTE
+• Requires Android 8.0 or later and a working Android System WebView.
+• This is a model viewer, not a model creation tool.
+• No character models are bundled. The cat shown in store images is separately imported demonstration content.
+• Only import or download models you are authorized to use.
+• The Android version does not include desktop UnityFS extraction, arbitrary remote URL scanning or Python batch tools.
+• Some Android-specific control labels are currently displayed in Chinese, even with English selected.
+• AssetViewer is not affiliated with Live2D, Esoteric Software or GitHub. Names identify compatible formats and connected services.

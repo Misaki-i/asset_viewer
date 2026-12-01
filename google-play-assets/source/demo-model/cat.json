@@ -1,0 +1,99 @@
+{
+  "skeleton": {
+    "spine": "4.2.43",
+    "width": 512,
+    "height": 512
+  },
+  "bones": [
+    {
+      "name": "root"
+    },
+    {
+      "name": "cat",
+      "parent": "root",
+      "y": 256
+    }
+  ],
+  "slots": [
+    {
+      "name": "body",
+      "bone": "cat",
+      "attachment": "cat"
+    }
+  ],
+  "skins": [
+    {
+      "name": "default",
+      "attachments": {
+        "body": {
+          "cat": {
+            "width": 512,
+            "height": 512
+          }
+        }
+      }
+    }
+  ],
+  "animations": {
+    "Idle": {
+      "bones": {
+        "cat": {
+          "translate": [
+            {
+              "time": 0,
+              "y": 0
+            },
+            {
+              "time": 1,
+              "y": 5
+            },
+            {
+              "time": 2,
+              "y": 0
+            }
+          ]
+        }
+      }
+    },
+    "Sway": {
+      "bones": {
+        "cat": {
+          "rotate": [
+            {
+              "time": 0,
+              "value": -4
+            },
+            {
+              "time": 0.8,
+              "value": 4
+            },
+            {
+              "time": 1.6,
+              "value": -4
+            }
+          ]
+        }
+      }
+    },
+    "Bounce": {
+      "bones": {
+        "cat": {
+          "translate": [
+            {
+              "time": 0,
+              "y": 0
+            },
+            {
+              "time": 0.4,
+              "y": 24
+            },
+            {
+              "time": 0.8,
+              "y": 0
+            }
+          ]
+        }
+      }
+    }
+  }
+}

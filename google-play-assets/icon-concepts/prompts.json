@@ -1,0 +1,32 @@
+{
+  "tool": "Built-in image_gen.imagegen",
+  "reference": "../icon/icon-512.png",
+  "commonPrompt": "Design a brand new premium Google Play application icon concept for AssetViewer, a Live2D/Spine model preview and animation inspection tool. Use the attached current icon only as a brand identity reference, NOT as a layout to preserve. Evolve its friendly warm apricot cat with triangular ears, round expressive dark eyes and a little smile into a much richer polished icon. Retain cat recognition but redesign composition completely. Integrate a clear visual idea of a model viewer: one elegant framing device and a small number of layered model-preview planes, unified with the mascot, not a pile of unrelated symbols. A beautiful memorable silhouette and deliberate material detail. Full-bleed square opaque canvas, artwork reaches the square corners; do NOT pre-round or mask the outer canvas, no exterior cast shadow, no white margin, no phone mockup. Keep main motif within central 80% for adaptive masking. No words, letters, numbers, labels, watermarks, store badges or play-store logos. Original art, no existing entertainment characters. Single standalone square icon, 1024x1024 composition, readable when reduced to 48px.",
+  "concepts": [
+    {
+      "id": "01-clay-toy",
+      "name": "3D 潮玩",
+      "prompt": "STYLE: high-end tactile 3D designer vinyl/clay collectible. A friendly apricot cat bust, confident softly expressive eyes, sculpted ears with coral interiors, purple miniature studio jacket/collar. Cat emerges from a softly beveled indigo model-viewing portal with two carefully layered lavender and cyan translucent preview plates behind it. Exquisite soft studio illumination, subtle microtexture, gentle rim light, strong dimensional separation, rich cobalt-to-violet full-bleed background. Warm welcoming, playful premium creative utility, dimensional yet crisp, not flat emoji or crude clip art."
+    },
+    {
+      "id": "02-holographic-glass",
+      "name": "全息玻璃",
+      "prompt": "STYLE: luminous premium optical glass and holographic design. Cat's head sculpted from subtly frosted peach crystal with rounded reflective facial details, framed by one beautifully crafted transparent cyan/violet glass viewport and a thin floating model layer. Iridescent refraction, prismatic edge highlights, controlled inner glow, midnight navy and blue-black full-bleed background with restrained volumetric blue-violet light. Precise material realism, calm elegant futuristic art tool. Cat stays warm and legible, dark features clearly visible. No circuit clutter or tiny unreadable glyphs."
+    },
+    {
+      "id": "03-anime-enamel",
+      "name": "动漫珐琅",
+      "prompt": "STYLE: energetic illustrated enamel badge / premium cel-shaded mascot, full color polished anime-inspired ORIGINAL cat. Apricot cat with lively eyes, little smile, angular but friendly facial geometry, rich shading and small bright specular accents, chunky midnight outlines, coral ear accents. A dimensional electric-purple preview-window frame with offset teal layer and one confident curved motion swoosh communicates animation. Rich royal-purple full-bleed background. Bold graphic composition, saturated yet balanced turquoise, peach and lavender, lush detailed finish, crisp at small size. Not generic flat cat emoji; no text or badges."
+    },
+    {
+      "id": "04-titanium-mesh",
+      "name": "钛金属科技",
+      "prompt": "STYLE: professional precision industrial titanium and 3D mesh. Sculptural cat head with dark graphite/titanium surfaces and subtle warm copper/amber illuminated edges; one side is solid brushed material, the other transitions into a clean geometric model mesh with relatively large facets (not dense tiny circuitry), representing model inspection. Friendly recognizable cat eyes, not intimidating. One integrated squared optical viewport with beveled chamfers behind the head, tiny controlled teal highlights. Charcoal full-bleed background, premium CAD/rendering software look, restrained metallic palette, dramatic controlled studio lighting, rich high-quality material detail, assertive shape hierarchy."
+    },
+    {
+      "id": "05-paper-sculpture",
+      "name": "立体折纸",
+      "prompt": "STYLE: meticulously handcrafted layered-paper and folded-paper sculpture, sophisticated contemporary editorial craft. An original apricot/ivory folded cat face with readable rounded eyes, peach triangular ears, softly smiling mouth, subtle faceted paper folds; embedded in three nested offset model-preview paper planes in deep jade, mint, warm cream and one muted gold accent. Artisanal paper grain and carefully cut edges, physically convincing soft depth shadows INSIDE the composition, premium elegant warm lighting. Deep emerald full-bleed square background. Rich layered dimensional illustration, not a flat logo and not a simple origami silhouette; tiny details restrained for small icon legibility."
+    }
+  ]
+}
