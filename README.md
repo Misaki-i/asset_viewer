@@ -12,9 +12,25 @@
 
 参考 [l2d.su](https://l2d.su/) 的三栏卡片工作台设计，基于 **Node.js (Express) + 原生 HTML/CSS/JS + PixiJS + Spine WebGL + Electron** 构建，一站式支持本地模型、远程直链、GitHub 私有库 / Git LFS 与 UnityFS Bundle 解包预览。
 
-[核心能力](#核心能力) · [快速开始](#快速开始) · [快捷键](#快捷键速查) · [Android](#android-独立应用) · [桌面端打包](#桌面端打包) · [目录结构](#项目结构) · [自动化测试](#自动化测试)
+[桌面设计](#桌面端界面设计) · [核心能力](#核心能力) · [快速开始](#快速开始) · [快捷键](#快捷键速查) · [Android](#android-独立应用) · [桌面端打包](#桌面端打包) · [目录结构](#项目结构) · [自动化测试](#自动化测试)
 
 </div>
+
+---
+
+## 桌面端界面设计
+
+桌面端采用三栏卡片工作台：左侧管理模型来源，中间实时预览，右侧检视动作与参数。下图为界面结构与交互入口的设计示意，角色轮廓仅作占位。
+
+<p align="center">
+  <img src="docs/desktop-ui-design.png" alt="AssetViewer 桌面三栏工作台设计示意：左侧资源库、中间实时预览舞台、右侧动作与参数面板" width="100%" />
+</p>
+
+- **左侧资源区**：切换模型入口、本地资源库、AssetsStudio 与模型文件结构；支持目录 / ZIP 导入、搜索筛选及 GitHub 仓库接入。
+- **中间预览舞台**：Live2D / Spine 实时渲染，支持拖动、缩放、背景切换、播放控制、全屏与 PNG 截图。
+- **右侧检视区**：切换动作、表情 / 皮肤、参数 / 插槽等面板；Live2D 动作高亮原地更新，持续循环时也可直接切换。
+
+设计图源文件见 [desktop-ui-design.svg](docs/desktop-ui-design.svg)。Android 的画廊与触摸交互设计见 [Android 独立应用](#android-独立应用)。
 
 ---
 
@@ -243,6 +259,8 @@ AssetViewer/
 │   ├── tests/                    # JVM 业务检查与 Android 接口测试替身
 │   └── README.md                 # APK 构建、签名、使用与验证说明
 ├── docs/
+│   ├── desktop-ui-design.svg      # 桌面三栏工作台设计图源文件
+│   ├── desktop-ui-design.png      # README 桌面设计图
 │   └── android-ui-design.jpg      # Android 界面设计图（方案 C：画廊封面流 + 悬浮快捷动作条）
 ├── lib/
 │   ├── scanner.js                 # 本地 Live2D / Spine 递归扫描器

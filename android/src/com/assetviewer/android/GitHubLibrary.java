@@ -323,7 +323,7 @@ final class GitHubLibrary {
                 File target = OfflineLibrary.safe(staging, file);
                 progress.update(done, required.size(), bytes, file);
                 if (!target.exists()) download(repo, revision, file, target, MODEL_LIMIT - bytes);
-                bytes += target.length(); if (bytes > MODEL_LIMIT) throw new IOException("模型下载超过 512 MB 限制");
+                bytes += target.length(); if (bytes > MODEL_LIMIT) throw new IOException("模型下载超过 4 GB 限制");
                 manifest.put(new JSONObject().put("path", file).put("size", target.length())); done++;
                 progress.update(done, required.size(), bytes, file);
             }

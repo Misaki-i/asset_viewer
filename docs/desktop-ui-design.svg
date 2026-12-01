@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1040" viewBox="0 0 1600 1040">
+  <defs>
+    <linearGradient id="page" x2="1" y2="1"><stop stop-color="#eef2ff"/><stop offset="1" stop-color="#f6f8fc"/></linearGradient>
+    <linearGradient id="stage" x2="0" y2="1"><stop stop-color="#eaf0ff"/><stop offset="1" stop-color="#f5f1ff"/></linearGradient>
+    <linearGradient id="figure" x2="1" y2="1"><stop stop-color="#a5b4fc"/><stop offset="1" stop-color="#c4b5fd"/></linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dy="10" stdDeviation="16" flood-color="#25345a" flood-opacity=".07"/></filter>
+    <style>
+      text{font-family:'Microsoft YaHei','PingFang SC',sans-serif;fill:#263247}
+      .title{font-size:20px;font-weight:700}.body{font-size:15px}.small{font-size:13px;fill:#8290a7}.label{font-size:12px;letter-spacing:2px;font-weight:700;fill:#7484a2}
+      .card{fill:white;stroke:#e4e9f2;stroke-width:1}.line{stroke:#edf0f6;stroke-width:1}.blue{fill:#6476e8}.muted{fill:#94a0b5}
+    </style>
+  </defs>
+  <rect width="1600" height="1040" fill="url(#page)"/>
+  <text x="62" y="62" class="label">ASSETVIEWER / DESKTOP WORKSPACE</text>
+  <text x="60" y="110" font-size="34" font-weight="700">让模型管理、实时预览与动画检视在同一屏完成</text>
+  <text x="62" y="145" font-size="16" fill="#71809a">桌面端界面设计示意 · Live2D / Spine / UnityFS</text>
+  <rect x="48" y="184" width="1504" height="714" rx="22" fill="#f4f7fc" stroke="#dbe2ef" filter="url(#shadow)"/>
+  <!-- Left: sources and model library -->
+  <rect x="64" y="200" width="310" height="682" rx="16" class="card"/>
+  <rect x="82" y="220" width="42" height="42" rx="13" fill="#eef0ff"/>
+  <path d="M92 244l4-13 7 5 8-5 4 13q-1 11-12 11t-11-11" fill="#e9c59d" stroke="#68768e" stroke-width="1.4"/>
+  <circle cx="99" cy="244" r="1.5" fill="#46516a"/><circle cx="108" cy="244" r="1.5" fill="#46516a"/>
+  <text x="137" y="239" class="title">本地资源库</text><text x="137" y="259" class="small">模型来源与文件管理</text>
+  <path d="M340 239l5 5 5-5" fill="none" stroke="#8997af" stroke-width="2"/>
+  <line x1="82" y1="282" x2="356" y2="282" class="line"/>
+  <text x="84" y="313" class="label">01</text><text x="115" y="313" class="body" font-weight="700">资源库</text>
+  <rect x="82" y="332" width="274" height="40" rx="10" fill="#f6f8fc" stroke="#e8edf5"/>
+  <circle cx="100" cy="350" r="5" fill="none" stroke="#96a1b5" stroke-width="1.6"/><path d="M104 354l4 4" stroke="#96a1b5" stroke-width="1.6"/>
+  <text x="120" y="357" class="small">搜索模型、格式或目录…</text>
+  <rect x="82" y="386" width="54" height="28" rx="14" fill="#eef0ff"/><text x="95" y="405" font-size="13" class="blue">全部</text>
+  <text x="149" y="405" class="small">Live2D</text><text x="214" y="405" class="small">Spine</text><text x="277" y="405" class="small">已缓存</text>
+  <rect x="82" y="432" width="274" height="78" rx="12" fill="#f0f2ff" stroke="#a9b4f8"/>
+  <rect x="94" y="444" width="54" height="54" rx="10" fill="#d9defb"/>
+  <circle cx="121" cy="461" r="8" fill="#a3afe6"/><path d="M106 489q0-23 15-23t15 23" fill="#a3afe6"/>
+  <text x="161" y="463" class="body" font-weight="700">Live2D 示例模型</text><text x="161" y="486" font-size="12" fill="#7385d6">Cubism 4 · 本地</text>
+  <rect x="94" y="528" width="54" height="54" rx="10" fill="#e6f5f0"/>
+  <text x="106" y="562" font-size="20" fill="#72af9f">S</text><text x="161" y="547" class="body">Spine 示例模型</text><text x="161" y="570" class="small">Spine 4.2 · 本地</text>
+  <line x1="94" y1="598" x2="344" y2="598" class="line"/>
+  <rect x="94" y="614" width="54" height="54" rx="10" fill="#f3ecff"/>
+  <text x="105" y="648" font-size="19" fill="#9b7fcc">GH</text><text x="161" y="633" class="body">GitHub 仓库模型</text><text x="161" y="656" class="small">公开 / Token 私有库</text>
+  <rect x="82" y="706" width="274" height="54" rx="11" fill="#fafbfe" stroke="#e5eaf4" stroke-dasharray="5 4"/>
+  <text x="114" y="739" class="body" fill="#7385d6">＋ 导入目录 / ZIP / 文件</text>
+  <line x1="82" y1="792" x2="356" y2="792" class="line"/>
+  <text x="88" y="828" class="small">GitHub 接入</text><text x="278" y="828" class="small">设置 ⚙</text>
+  <text x="88" y="858" font-size="11" fill="#a1acc0">模型入口 · 资源库 · AssetsStudio · 文件结构</text>
+  <!-- Center: live stage -->
+  <rect x="390" y="200" width="804" height="682" rx="16" class="card"/>
+  <text x="412" y="234" class="label">02</text><text x="447" y="234" class="body" font-weight="700">实时预览</text>
+  <rect x="1033" y="216" width="138" height="29" rx="14" fill="#edf8f3"/><circle cx="1049" cy="230" r="3" fill="#58a78b"/><text x="1061" y="235" font-size="12" fill="#438a73">LIVE2D · 已加载</text>
+  <rect x="406" y="261" width="772" height="530" rx="12" fill="url(#stage)"/>
+  <circle cx="792" cy="498" r="185" fill="#fff" opacity=".48"/><circle cx="792" cy="498" r="145" fill="none" stroke="#d7def5" stroke-dasharray="5 8"/>
+  <ellipse cx="792" cy="739" rx="140" ry="15" fill="#a6b4df" opacity=".18"/>
+  <!-- Abstract placeholder, not a bundled character -->
+  <path d="M713 462q-17-111 30-137 64-37 108 5 40 39 14 132z" fill="#9faade"/>
+  <ellipse cx="792" cy="399" rx="53" ry="65" fill="#e6dcf4"/>
+  <path d="M734 389q6-83 62-74 64 4 58 79l-29-40-23 21-20-19-30 44z" fill="#9faade"/>
+  <path d="M767 457v29h50v-29" fill="#e6dcf4"/>
+  <path d="M764 480q-44 15-58 67l-36 107 23 9 61-103-24 165h129l-25-165 60 103 24-9-36-107q-14-52-55-67l-31 34z" fill="url(#figure)"/>
+  <path d="M754 725l-5 26h32l11-26 10 26h34l-6-26" fill="#929fd4"/>
+  <path d="M766 488l27 26 25-26M792 517v174" fill="none" stroke="#f1edff" stroke-width="3"/>
+  <rect x="428" y="282" width="87" height="27" rx="13" fill="white" opacity=".8"/><text x="442" y="300" font-size="12" fill="#93a0bc">角色占位示意</text>
+  <text x="428" y="770" font-size="12" fill="#8a98b5">拖动平移 · 滚轮缩放 · 双击复位</text>
+  <text x="1070" y="770" font-size="12" fill="#8a98b5">100%  ⛶</text>
+  <text x="415" y="824" class="body" font-weight="700">Live2D 示例模型</text>
+  <text x="415" y="851" class="small">Cubism 4 · 当前动作 Idle</text>
+  <rect x="929" y="807" width="68" height="38" rx="10" fill="#eef0ff"/><text x="946" y="832" font-size="14" class="blue">Ⅱ 播放</text>
+  <rect x="1006" y="807" width="70" height="38" rx="10" fill="#f5f7fb"/><text x="1026" y="832" class="body">背景</text>
+  <rect x="1085" y="807" width="86" height="38" rx="10" fill="#f5f7fb"/><text x="1100" y="832" class="body">截图 ↗</text>
+  <!-- Right: inspector -->
+  <rect x="1210" y="200" width="326" height="682" rx="16" class="card"/>
+  <text x="1232" y="234" class="label">03</text><text x="1267" y="234" class="body" font-weight="700">动作与参数</text>
+  <line x1="1230" y1="258" x2="1516" y2="258" class="line"/>
+  <rect x="1230" y="276" width="72" height="34" rx="9" fill="#eef0ff"/><text x="1251" y="299" class="body blue">动作</text>
+  <text x="1324" y="299" class="body">表情</text><text x="1400" y="299" class="body">参数</text><text x="1476" y="299" class="body">部件</text>
+  <rect x="1230" y="326" width="286" height="37" rx="9" fill="#f6f8fc"/><text x="1244" y="350" class="small">搜索动作…</text>
+  <rect x="1230" y="382" width="286" height="58" rx="10" fill="#eef0ff"/>
+  <path d="M1247 416v-8m5 13v-19m5 14v-9" stroke="#6e80df" stroke-width="2"/>
+  <text x="1275" y="407" class="body" font-weight="700" fill="#6476e8">Idle</text><text x="1463" y="407" class="small">循环</text>
+  <rect x="1275" y="422" width="215" height="3" rx="1.5" fill="#dae0fb"/><rect x="1275" y="422" width="88" height="3" rx="1.5" fill="#7e8ee8"/>
+  <text x="1245" y="477" class="small">02</text><text x="1275" y="477" class="body">TapBody</text><text x="1465" y="477" class="small">触摸</text>
+  <line x1="1244" y1="496" x2="1502" y2="496" class="line"/>
+  <text x="1245" y="528" class="small">03</text><text x="1275" y="528" class="body">Wave</text><text x="1465" y="528" class="small">动作</text>
+  <line x1="1244" y1="547" x2="1502" y2="547" class="line"/>
+  <text x="1245" y="579" class="small">04</text><text x="1275" y="579" class="body">Smile</text><text x="1465" y="579" class="small">动作</text>
+  <rect x="1230" y="622" width="286" height="110" rx="11" fill="#fafbfe"/>
+  <text x="1246" y="649" class="small">交互控制</text><text x="1246" y="681" class="body">眼神跟随</text><text x="1392" y="681" class="body">呼吸 / 眨眼</text>
+  <rect x="1247" y="697" width="32" height="17" rx="8.5" fill="#8594e7"/><circle cx="1270" cy="705.5" r="6" fill="white"/>
+  <rect x="1393" y="697" width="32" height="17" rx="8.5" fill="#8594e7"/><circle cx="1416" cy="705.5" r="6" fill="white"/>
+  <text x="1236" y="784" class="small">动作循环时保持列表稳定</text><text x="1236" y="807" class="small">可直接切换，无需重新打开模型</text>
+  <text x="1236" y="853" font-size="11" fill="#a1acc0">Spine 模型对应动画 / 皮肤 / 插槽面板</text>
+  <!-- Explanation anchors -->
+  <circle cx="82" cy="948" r="17" fill="#e0e6ff"/><text x="73" y="953" font-size="12" fill="#6476e8">01</text>
+  <text x="112" y="944" class="body" font-weight="700">统一管理模型来源</text><text x="112" y="970" class="small">本地目录、ZIP、GitHub 与 UnityFS</text>
+  <circle cx="611" cy="948" r="17" fill="#e0e6ff"/><text x="602" y="953" font-size="12" fill="#6476e8">02</text>
+  <text x="641" y="944" class="body" font-weight="700">预览与控制同屏</text><text x="641" y="970" class="small">多引擎渲染、取景与截图</text>
+  <circle cx="1130" cy="948" r="17" fill="#e0e6ff"/><text x="1121" y="953" font-size="12" fill="#6476e8">03</text>
+  <text x="1160" y="944" class="body" font-weight="700">即时检视动画细节</text><text x="1160" y="970" class="small">动作、表情、参数与部件控制</text>
+  <text x="1536" y="1018" text-anchor="end" font-size="11" fill="#a1acc0">设计示意 · 非运行截图 · 角色为占位图形</text>
+</svg>
