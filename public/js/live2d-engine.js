@@ -194,10 +194,14 @@ class Live2DEngine {
     });
     manager.on('motionStart', (group, index) => {
       if (this.model !== model) return;
-      this.activeMotionKey = `${group}::${index}`;
+      const nextKey = `${group}::${index}`;
+      const changed = this.activeMotionKey !== nextKey;
+      this.activeMotionKey = nextKey;
       this.activeMotionStart = performance.now();
       this.activeMotionDuration = this._estimateCurrentMotionDuration() || 3500;
-      this.callbacks.onMotionStart?.(group, index);
+      if (changed) {
+        this.callbacks.onMotionStart?.(group, index);
+      }
     });
   }
 

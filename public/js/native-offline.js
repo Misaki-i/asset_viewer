@@ -86,32 +86,48 @@
     });
   }
 
+  let quickMotionSig = '';
   function renderQuickMotions(detail) {
     if (!uiRefs?.motionStrip) return;
     const strip = uiRefs.motionStrip;
-    strip.innerHTML = '';
     if (!detail?.model || !detail?.inspector) {
+      quickMotionSig = '';
+      strip.innerHTML = '';
       strip.hidden = true;
       return;
     }
     const items = detail.engine === 'spine'
       ? (detail.inspector.animations || []).map((a) => ({
+          key: a.name,
           label: a.name,
           active: detail.activeAnimation === a.name,
           onClick: () => window.NativeOffline.stageActions?.playSpineAnimation?.(a.name),
         }))
       : (detail.inspector.motions || []).map((m) => ({
+          key: m.key,
           label: m.name,
           active: detail.activeMotionKey === m.key,
           onClick: () => window.NativeOffline.stageActions?.playLive2DMotion?.(m.group, m.index),
         }));
 
     if (!items.length) {
+      quickMotionSig = '';
+      strip.innerHTML = '';
       strip.hidden = true;
       return;
     }
     strip.hidden = false;
-    items.slice(0, 60).forEach((item) => {
+    const shown = items.slice(0, 60);
+    const sig = `${detail.model.id}:${detail.engine}:${shown.map((x) => x.key).join('|')}`;
+    if (sig === quickMotionSig && strip.children.length === shown.length) {
+      Array.from(strip.children).forEach((chip, i) => {
+        chip.classList.toggle('active', Boolean(shown[i]?.active));
+      });
+      return;
+    }
+    quickMotionSig = sig;
+    strip.innerHTML = '';
+    shown.forEach((item) => {
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = `android-motion-chip${item.active ? ' active' : ''}`;

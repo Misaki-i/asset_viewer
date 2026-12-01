@@ -1727,19 +1727,21 @@
         }
         list.forEach((m, idx) => {
           const isActive = live2dEngine && live2dEngine.activeMotionKey === m.key;
+          const idxLabel = String(idx + 1).padStart(2, '0');
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = `motion-item${isActive ? ' active' : ''}`;
           btn.dataset.motionKey = m.key;
+          btn.dataset.motionIndex = idxLabel;
           btn.innerHTML = `
-            ${isActive ? '<span class="motion-wave"><span></span><span></span><span></span></span>' : `<span class="motion-index">${String(idx + 1).padStart(2, '0')}</span>`}
+            ${isActive ? '<span class="motion-wave"><span></span><span></span><span></span></span>' : `<span class="motion-index">${idxLabel}</span>`}
             <span class="motion-name" title="${escapeHtml(m.name)}">${escapeHtml(m.name)}</span>
             ${m.group ? `<span class="motion-group-tag">${escapeHtml(m.group)}</span>` : ''}
             ${isActive ? '<span class="motion-progress-bar"><span class="motion-progress-fill"></span></span>' : ''}
           `;
           btn.addEventListener('click', () => {
             live2dEngine.playMotion(m.group, m.index, { repeat: true });
-            renderInspectorUI();
+            updateActiveMotionHighlight(m.key);
           });
           contentContainer.appendChild(btn);
         });
@@ -2015,8 +2017,39 @@
     }
   }
 
-  function updateActiveMotionHighlight() {
-    if (state.sidebarTab === 'motions' || state.quickTab === 'motions') {
+  function updateActiveMotionHighlight(explicitKey) {
+    const activeKey = typeof explicitKey === 'string'
+      ? explicitKey
+      : (state.activeEngine === 'live2d' ? (live2dEngine?.activeMotionKey || '') : (spineEngine?.activeAnimation || ''));
+    // Update existing motion buttons in-place so rapid motion loops never destroy DOM nodes mid-click.
+    const buttons = document.querySelectorAll('.motion-item[data-motion-key]');
+    if (buttons.length > 0) {
+      buttons.forEach((btn) => {
+        const isActive = btn.dataset.motionKey === activeKey;
+        const wasActive = btn.classList.contains('active');
+        if (isActive === wasActive) return;
+        btn.classList.toggle('active', isActive);
+        const leading = btn.querySelector('.motion-wave, .motion-index');
+        if (leading) {
+          const nextLead = document.createElement('span');
+          if (isActive) {
+            nextLead.className = 'motion-wave';
+            nextLead.innerHTML = '<span></span><span></span><span></span>';
+          } else {
+            nextLead.className = 'motion-index';
+            nextLead.textContent = btn.dataset.motionIndex || '';
+          }
+          leading.replaceWith(nextLead);
+        }
+        const bar = btn.querySelector('.motion-progress-bar');
+        if (isActive && !bar) {
+          btn.insertAdjacentHTML('beforeend', '<span class="motion-progress-bar"><span class="motion-progress-fill"></span></span>');
+        } else if (!isActive && bar) {
+          bar.remove();
+        }
+      });
+      syncAndroidStageUI();
+    } else if (state.sidebarTab === 'motions' || state.quickTab === 'motions') {
       renderInspectorUI();
     }
   }
