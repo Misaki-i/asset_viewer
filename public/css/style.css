@@ -27,6 +27,9 @@
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+#codeup-fields:not([hidden]), #gitee-fields:not([hidden]) { display: grid; gap: 10px; }
+#codeup-fields label, #gitee-fields label { font-size: 13px; color: var(--text-secondary, #8892a5); }
+
 [data-theme="dark"] {
   --page-bg: #0f172a;
   --surface: #1e293b;

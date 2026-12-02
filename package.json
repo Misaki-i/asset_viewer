@@ -17,6 +17,8 @@
     "test:android:github-live": "node scripts/test-android.js --live",
     "test:android:ui": "node scripts/test-android-ui.js",
     "test:github-download-all": "node scripts/test-github-download-all.js",
+    "test:codeup": "node scripts/test-codeup.js",
+    "test:gitee": "node scripts/test-gitee.js",
     "build:all": "npm run build:mac && npm run build:win"
   },
   "dependencies": {

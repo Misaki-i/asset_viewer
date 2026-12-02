@@ -24,7 +24,11 @@ Android 8.0（API 26）及以上，设备需要可用的 Android System WebView 
 
 本版本不包含内置示例模型，首次启动可导入自己的模型，或连接 GitHub 仓库。任意 URL 扫描、UnityFS 解包、Python 批量整理和动作文件重命名尚未移植，Android 界面隐藏这些入口。
 
-## GitHub 接入与离线缓存
+## GitHub / Codeup / Gitee 接入与离线缓存
+
+Codeup 配置位于「设置 → 远程仓库 → Codeup」，支持中心版与 Region 版、私有令牌认证、LFS 实体文件下载及离线缓存。需要 API 读取权限；LFS 另需 Git 用户名及仓库读取权限。Codeup Token 同样通过 Android Keystore 加密。配置与限制详见 [Codeup 接入说明](../docs/codeup.md)。
+
+Gitee 配置位于「设置 → 远程仓库 → Gitee」，支持公开库免 Token、私人令牌私有库、分支 / 子目录扫描、LFS 下载及离线缓存。Token 需有 `projects` 权限，LFS 认证另需 Git 用户名及仓库已开通 LFS。令牌同样通过 Android Keystore 加密；下载沿用原生前台服务、唤醒锁与持久化队列。详见 [Gitee 接入说明](../docs/gitee.md)。
 
 在「设置 → GitHub 私有库」或模型入口中的「GitHub 私有库」连接仓库：
 
@@ -47,7 +51,7 @@ Token 使用 Android Keystore 中不可导出的 AES-GCM 密钥加密；加密�
 
 返回应用时通过原生状态恢复进度，队列状态保存在应用内部；冷启动恢复已结束的历史任务时不会重复弹出完成提示。系统终止进程后会显示中断，重新下载会复用已完成模型；未完成模型重新下载，不提供单文件断点续传。强制停止应用、断网、厂商省电限制以及 Android 15+ 对数据同步前台服务的后台时限仍可能中断下载。必要时在手机应用设置中允许后台运行。
 
-Android 构建版本号已增至 6，继续使用同一个本地开发签名。可在之前的 APK 上覆盖安装，保留已有本地模型、收藏和设置。
+Android 构建版本号已增至 8，继续使用同一个本地开发签名。可在之前的 APK 上覆盖安装，保留已有本地模型、收藏和设置。
 
 ## 构建
 

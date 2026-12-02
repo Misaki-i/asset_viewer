@@ -330,7 +330,7 @@
     galleryHeader.innerHTML = `
       <h1 class="android-gallery-title">模型画廊</h1>
       <button type="button" class="android-pill-btn primary" id="android-btn-import">${svg.plus}<span>导入</span></button>
-      <button type="button" class="android-pill-btn" id="android-btn-github">GitHub</button>
+      <button type="button" class="android-pill-btn" id="android-btn-github">仓库</button>
       <button type="button" class="android-pill-btn icon-only" id="android-btn-gallery-settings" aria-label="设置" title="设置">${svg.settings}</button>
     `;
     sidebar.prepend(galleryHeader);

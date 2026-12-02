@@ -157,7 +157,7 @@ public class MainActivity extends Activity {
         }
         private boolean isMutatingGitHubOrCache(String path, String method) {
             if (path == null) return false;
-            if ("POST".equals(method) && ("/api/cache/clear-all".equals(path) || "/api/github/cache/clear".equals(path) || "/api/models/clear-cache-batch".equals(path))) return true;
+            if ("POST".equals(method) && ("/api/github/repos".equals(path) || "/api/cache/clear-all".equals(path) || "/api/github/cache/clear".equals(path) || "/api/models/clear-cache-batch".equals(path))) return true;
             if ("DELETE".equals(method) && (path.matches("/api/models/[^/]+/cache") || path.matches("/api/github/repos/[^/]+"))) return true;
             return "POST".equals(method) && path.matches("/api/github/repos/[^/]+/scan");
         }

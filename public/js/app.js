@@ -294,6 +294,7 @@
   }
 
   function applyLayoutAndSettingsUI() {
+    syncRepositoryProviderForm();
     document.body.classList.toggle('partitioned', prefs.partitioned);
     $('set-render-scale').value = prefs.renderScale;
     $('set-render-scale-num').value = prefs.renderScale;
@@ -511,7 +512,7 @@
     if (model.source === 'github') {
       const b = document.createElement('span');
       b.className = 'badge badge-github';
-      b.textContent = 'GitHub';
+      b.textContent = repositoryProviderLabel(model.provider);
       meta.appendChild(b);
       if (model.cached) {
         const cb = document.createElement('span');
@@ -2889,7 +2890,7 @@
     state.githubRepos.forEach((r) => {
       const card = document.createElement('div');
       card.className = 'gh-repo-card';
-      const subParts = [`@${r.branch}`];
+      const subParts = [repositoryProviderLabel(r.provider), `@${r.branch}`];
       if (r.subPath) subParts.push(`/${r.subPath}`);
       subParts.push(r.hasToken ? `Token: ${r.tokenPreview}` : '无 Token (公开)');
       card.innerHTML = `
@@ -2912,7 +2913,7 @@
       card.querySelector('[data-act="download"]').addEventListener('click', () => void downloadGitHubRepository(r));
 
       card.querySelector('[data-act="rescan"]').addEventListener('click', async () => {
-        setLoading(true, `正在扫描 GitHub: ${r.owner}/${r.repo}...`);
+        setLoading(true, `正在扫描 ${repositoryProviderLabel(r.provider)}: ${r.owner}/${r.repo}...`);
         try {
           const res = await fetch(`/api/github/repos/${encodeURIComponent(r.id)}/scan`, { method: 'POST' });
           const data = await res.json();
@@ -2950,24 +2951,43 @@
     });
   }
 
+  function repositoryProviderLabel(provider) { return ({github:'GitHub',codeup:'Codeup',gitee:'Gitee'})[provider] || 'GitHub'; }
+
+  function syncRepositoryProviderForm() {
+    const provider = $('gh-provider')?.value, codeup = provider === 'codeup', gitee = provider === 'gitee';
+    if (!$('codeup-fields')) return;
+    $('codeup-fields').hidden = !codeup;
+    $('gitee-fields').hidden = !gitee;
+    $('gh-repo-input').placeholder = codeup ? 'Codeup 仓库 ID、完整仓库路径或 HTTPS 克隆地址' : gitee ? 'owner/repo 或 https://gitee.com/owner/repo' : 'owner/repo 或 https://github.com/owner/repo';
+    $('gh-token-input').placeholder = codeup ? 'Codeup 个人访问令牌（必填，不是阿里云 AccessKey）' : gitee ? 'Gitee 私人令牌（公开库可留空）' : 'GitHub Token（公开库可留空）';
+    $('gh-token-input').required = codeup;
+    const desc = document.querySelector('[data-pane="github"] [data-i18n="ghAddDesc"]');
+    if (desc) desc.textContent = codeup || gitee
+      ? (window.NativeOffline ? `${repositoryProviderLabel(provider)} Token 通过 Android Keystore 加密保存在本机。` : `${repositoryProviderLabel(provider)} Token 保存在本机 data/state.json，请妥善保护该文件。`)
+      : t('ghAddDesc');
+  }
+
   async function handleAddGitHubRepo() {
     if (repoDownload?.running || repoDownloadPromptPending) return;
     const repo = $('gh-repo-input').value.trim();
     const branch = $('gh-branch-input').value.trim();
     const subPath = $('gh-subpath-input').value.trim();
     const token = $('gh-token-input').value.trim();
+    const provider = $('gh-provider').value;
+    const providerFields = provider === 'codeup' ? { apiEndpoint: $('codeup-endpoint').value.trim(), organizationId: $('codeup-org').value.trim(), gitUsername: $('codeup-username').value.trim() } : provider === 'gitee' ? { gitUsername: $('gitee-username').value.trim() } : {};
+    if (provider === 'codeup' && !token) { showToast('请输入 Codeup 个人访问令牌', 'error'); return; }
     if (!repo) {
-      showToast('请输入 GitHub 仓库名（如 owner/repo）或完整 URL', 'error');
+      showToast('请输入仓库标识或完整 HTTPS 克隆 URL', 'error');
       return;
     }
     const btn = $('btn-add-gh-repo');
     btn.disabled = true;
-    setLoading(true, '正在连接 GitHub 并扫描仓库...');
+    setLoading(true, `正在连接 ${repositoryProviderLabel(provider)} 并扫描仓库...`);
     try {
       const res = await fetch('/api/github/repos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ repo, branch, subPath, token }),
+        body: JSON.stringify({ repo, branch, subPath, token, provider, ...providerFields }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '连接失败');
@@ -3351,6 +3371,8 @@
 
   // Event wiring
   function bindUI() {
+    syncRepositoryProviderForm();
+    $('gh-provider').addEventListener('change', syncRepositoryProviderForm);
     $('btn-clear-all-cache').addEventListener('click', async () => {
       if (clearingAllCache) return;
       if (repoDownload?.running || repoDownloadPromptPending || state.batchThumbRunning || !$('stage-loading').hidden) {

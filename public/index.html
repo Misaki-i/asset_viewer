@@ -133,7 +133,7 @@
           <div class="mini-header">
             <span class="mini-title" data-i18n="availableModels">可用模型</span>
             <div class="mini-actions">
-              <button class="text-btn" id="btn-open-github-inline" type="button">GitHub 私有库</button>
+              <button class="text-btn" id="btn-open-github-inline" type="button" data-i18n="tabGitHub">远程仓库</button>
               <button class="text-btn" id="btn-open-library-inline" type="button" data-i18n="browseAll">全部资源库</button>
               <button class="icon-btn-xs" id="btn-rescan-mini" type="button" title="重新扫描本地目录">
                 <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16.5 10a6.5 6.5 0 11-1.9-4.6L16.5 7"/><path d="M16.5 3.5V7H13"/></svg>
@@ -155,7 +155,7 @@
             <button class="filter-pill active" data-filter="all" type="button" data-i18n="filterAll">全部</button>
             <button class="filter-pill" data-filter="live2d" type="button">Live2D</button>
             <button class="filter-pill" data-filter="spine" type="button">Spine</button>
-            <button class="filter-pill" data-filter="github" type="button">GitHub</button>
+            <button class="filter-pill" data-filter="github" type="button">GitHub / Codeup / Gitee</button>
             <button class="filter-pill" data-filter="cached" type="button">
               <span data-i18n="filterCached">已缓存</span>
               <span class="filter-count-dot" id="cached-filter-count">0</span>
@@ -650,7 +650,23 @@
               <div class="setting-group-title" data-i18n="ghAddTitle">添加 GitHub 私有/公开模型仓库</div>
               <p class="setting-desc" data-i18n="ghAddDesc">Token 仅保存在本机数据目录（data/state.json，已加入 .gitignore），由本地 Node.js 代理拉取并自动缓存。推荐使用仅含该仓库 Contents: Read-only 权限的 Fine-grained Token。</p>
               <div class="gh-form">
+                <label for="gh-provider" data-i18n="repoProvider">仓库平台</label>
+                <select id="gh-provider" class="text-input"><option value="github">GitHub</option><option value="codeup">Codeup · 阿里云云效</option><option value="gitee">Gitee · 码云</option></select>
                 <input type="text" id="gh-repo-input" class="text-input" placeholder="owner/repo 或 https://github.com/owner/repo" autocomplete="off" />
+                <div id="codeup-fields" hidden>
+                  <p class="setting-desc" id="codeup-help">中心版填写组织 ID；Region 版填写实例详情中的访问域名。API Token 需要仓库、分支和文件读取权限；LFS 还需 Git 用户名及仓库克隆读取权限。</p>
+                  <label for="codeup-endpoint">Codeup API 接入点</label>
+                  <input id="codeup-endpoint" class="text-input" type="url" placeholder="https://openapi-rdc.aliyuncs.com 或 Region 实例域名" autocomplete="off" />
+                  <label for="codeup-org">组织 ID（仅中心版）</label>
+                  <input id="codeup-org" class="text-input" placeholder="中心版组织 ID；Region 版留空" autocomplete="off" />
+                  <label for="codeup-username">Codeup Git 用户名（LFS 需要）</label>
+                  <input id="codeup-username" class="text-input" placeholder="个人设置中的 HTTPS 克隆用户名，不是 Token 名称" autocomplete="off" />
+                </div>
+                <div id="gitee-fields" hidden>
+                  <p class="setting-desc">公开库可不填 Token；私有库需具有 projects 权限的 Gitee 私人令牌。LFS 需仓库已开通该功能，认证下载还需 Git 用户名。</p>
+                  <label for="gitee-username">Gitee Git 用户名（LFS 认证需要）</label>
+                  <input id="gitee-username" class="text-input" placeholder="Gitee 个人空间地址中的用户名，不是显示昵称" autocomplete="off" />
+                </div>
                 <div class="gh-form-row">
                   <input type="text" id="gh-branch-input" class="text-input" placeholder="分支（留空自动识别）" autocomplete="off" />
                   <input type="text" id="gh-subpath-input" class="text-input" placeholder="子目录（可选，如 spine）" autocomplete="off" />

@@ -31,8 +31,10 @@ const bridge = `(() => {
       } else if(route==='/api/github/download/status') result=window.__nativeDownload||{};
       else if(route==='/api/github/download/stop') {window.__nativeStops=(window.__nativeStops||0)+1;window.__nativeDownload.stopRequested=true;result=window.__nativeDownload;}
       else if(route==='/api/github/repos' && method==='POST') {
+        window.__lastRepoRequest=JSON.parse(body);
+        githubModel.provider=window.__lastRepoRequest.provider||'github';
         const privateRepo=Boolean(JSON.parse(body).token);
-        state.githubRepos=[{id:'qa-repo',owner:'fixture',repo:'models',branch:'main',subPath:'',hasToken:privateRepo,tokenPreview:privateRepo?'••••••••':'',isPrivate:privateRepo,modelCount:1}];
+        state.githubRepos=[{id:'qa-repo',provider:githubModel.provider,owner:'fixture',repo:'models',branch:'main',subPath:'',hasToken:privateRepo,tokenPreview:privateRepo?'••••••••':'',isPrivate:privateRepo,modelCount:1}];
         if(!state.models.some(m=>m.id===githubModel.id))state.models.push(githubModel);
         if(window.__extraModel && !state.models.some(m=>m.id==='qa-github-extra'))state.models.push({...githubModel,id:'qa-github-extra',name:'Second GitHub model'});
         state.githubRepos[0].modelCount=state.models.filter(m=>m.source==='github').length;
@@ -99,6 +101,10 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
   for (let i = 0; i < 80 && !await evaluate("!!document.getElementById('android-gallery-header')"); i++) await pause(100);
   check(await evaluate("document.documentElement.classList.contains('android-offline')"), 'Offline adapter did not initialize');
+  await evaluate("document.getElementById('gh-provider').value='codeup'; document.getElementById('gh-provider').dispatchEvent(new Event('change'))");
+  check(await evaluate("!document.getElementById('codeup-fields').hidden && document.getElementById('gh-token-input').required"), 'Codeup selection must show endpoint/org/Git user fields and require a token');
+  await evaluate("document.getElementById('gh-provider').value='github'; document.getElementById('gh-provider').dispatchEvent(new Event('change'))");
+  check(await evaluate("document.getElementById('codeup-fields').hidden && !document.getElementById('gh-token-input').required"), 'GitHub must retain optional public-repository token');
   check(await evaluate("document.body.dataset.mobilePanel === 'library' && getComputedStyle(document.getElementById('sidebar')).display !== 'none'"), 'Scheme C should land on Gallery Home');
   await evaluate("document.getElementById('android-btn-import').click(); document.getElementById('android-import-files').click()");
   check(await evaluate("window.__picked === 'files'"), 'Import sheet button did not invoke native picker');
@@ -208,6 +214,26 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   await evaluate("document.getElementById('btn-clear-all-cache').click(); document.getElementById('btn-confirm-ok').click()");
   for (let i = 0; i < 50 && !await evaluate("window.__cacheClearCalls === 1 && !document.getElementById('btn-clear-all-cache').disabled"); i++) await pause(100);
   check(await evaluate("window.__cacheClearCalls === 1 && document.getElementById('stage-toolbar').hidden && document.getElementById('gh-repos-list').textContent.includes('fixture/models')"), 'Confirmed cache clear must close preview and preserve repositories');
+  // Codeup uses the same repository UI/cache pipeline, with provider-specific configuration.
+  await evaluate("document.querySelector('#settings-nav [data-tab=github]').click(); document.getElementById('gh-provider').value='codeup'; document.getElementById('gh-provider').dispatchEvent(new Event('change')); document.getElementById('gh-repo-input').value='https://codeup.aliyun.com/org/team/models.git'; document.getElementById('codeup-endpoint').value='https://openapi-rdc.aliyuncs.com'; document.getElementById('codeup-org').value='org'; document.getElementById('codeup-username').value='git-user'; document.getElementById('gh-token-input').value='pt-ui-token'; document.getElementById('btn-add-gh-repo').click()");
+  for (let i = 0; i < 50 && !await evaluate("!document.getElementById('confirm-modal').hidden"); i++) await pause(100);
+  check(await evaluate("window.__lastRepoRequest.provider==='codeup' && window.__lastRepoRequest.organizationId==='org' && window.__lastRepoRequest.gitUsername==='git-user' && window.__lastRepoRequest.apiEndpoint==='https://openapi-rdc.aliyuncs.com' && !document.getElementById('gh-token-input').value"), 'Codeup configuration not passed correctly or token input not cleared');
+  check(await evaluate("document.getElementById('gh-repos-list').textContent.includes('Codeup') && !document.getElementById('gh-repos-list').textContent.includes('pt-ui-token')"), 'Codeup provider label or credential masking failed');
+  await evaluate("document.getElementById('btn-confirm-cancel').click()");
+  const codeupShot = await send('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(work, 'android-ui-codeup.png'), Buffer.from(codeupShot.data, 'base64'));
+  await evaluate("document.getElementById('gh-provider').value='gitee'; document.getElementById('gh-provider').dispatchEvent(new Event('change'))");
+  check(await evaluate("!document.getElementById('gitee-fields').hidden && document.getElementById('codeup-fields').hidden && !document.getElementById('gh-token-input').required && document.getElementById('gh-repo-input').placeholder.includes('gitee.com')"), 'Gitee fields or optional public token incorrect');
+  await evaluate("document.getElementById('gh-repo-input').value='https://gitee.com/team/models.git'; document.getElementById('gitee-username').value='git-user'; document.getElementById('gh-token-input').value='gitee-ui-secret'; document.getElementById('btn-add-gh-repo').click()");
+  for (let i = 0; i < 50 && !await evaluate("!document.getElementById('confirm-modal').hidden"); i++) await pause(100);
+  check(await evaluate("window.__lastRepoRequest.provider==='gitee' && window.__lastRepoRequest.gitUsername==='git-user' && !('organizationId' in window.__lastRepoRequest) && !document.getElementById('gh-token-input').value && document.getElementById('gh-repos-list').textContent.includes('Gitee') && !document.getElementById('gh-repos-list').textContent.includes('gitee-ui-secret')"), 'Gitee payload, provider label or token masking incorrect');
+  await evaluate("document.getElementById('btn-confirm-cancel').click()");
+  const giteeShot = await send('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(work, 'android-ui-gitee.png'), Buffer.from(giteeShot.data, 'base64'));
+  await evaluate("document.getElementById('gh-repo-input').value='team/public'; document.getElementById('btn-add-gh-repo').click()");
+  for (let i = 0; i < 50 && !await evaluate("!document.getElementById('confirm-modal').hidden"); i++) await pause(100);
+  check(await evaluate("window.__lastRepoRequest.provider==='gitee' && window.__lastRepoRequest.token===''"), 'Anonymous Gitee import must still show all-download confirmation');
+  await evaluate("document.getElementById('btn-confirm-cancel').click()");
   // Tablet 3-column stress check: verify 30 cards never overlap vertically
   await send('Emulation.setDeviceMetricsOverride', { width: 768, height: 1024, deviceScaleFactor: 2, mobile: true });
   await evaluate(`(() => {

@@ -90,6 +90,11 @@ function createApp(options = {}) {
 
   function sanitizeGitHubRepoForClient(r) {
     return {
+      provider: r.provider || 'github',
+      apiEndpoint: r.apiEndpoint,
+      organizationId: r.organizationId,
+      repositoryId: r.repositoryId,
+      gitUsername: r.gitUsername,
       id: r.id,
       owner: r.owner,
       repo: r.repo,
@@ -327,8 +332,12 @@ function createApp(options = {}) {
   // Authenticated GitHub Raw Proxy with Local Disk Cache
   // Supports both /gh-raw/:repoId/* and cache-busted /gh-raw-v/:rev/:repoId/*
   const handleGhRaw = async (req, res) => {
-    const repoConfig = appState.githubRepos.find((r) => r.id === req.params.repoId);
+    let repoConfig = appState.githubRepos.find((r) => r.id === req.params.repoId);
     if (!repoConfig) return res.status(404).json({ error: 'GitHub 仓库配置不存在' });
+    if (['codeup','gitee'].includes(repoConfig.provider) && req.params.rev) {
+      if (!/^[a-f0-9]{40,64}$/i.test(req.params.rev)) return res.status(400).json({ error: '仓库提交版本无效' });
+      repoConfig = { ...repoConfig, revision: req.params.rev };
+    }
 
     const relPath = req.params[0] || '';
     const bypassCache = req.query.nocache === '1';
@@ -663,12 +672,15 @@ function createApp(options = {}) {
   app.post('/api/github/repos', async (req, res) => {
     try {
       const { repo: rawRepo, branch: rawBranch, subPath: rawSubPath, token: rawToken, label: rawLabel } = req.body || {};
-      const parsed = parseRepoInput(rawRepo, rawBranch, rawSubPath);
+      if (req.body.provider && !['github','codeup','gitee'].includes(req.body.provider)) throw new Error('不支持的仓库平台');
+      const parsed = req.body.provider === 'codeup' ? require('./lib/codeup').parseCodeupInput(req.body) : req.body.provider === 'gitee' ? require('./lib/gitee').parseGiteeInput(req.body) : parseRepoInput(rawRepo, rawBranch, rawSubPath);
       const token = String(rawToken || '').trim();
 
       // Reuse existing entry if same owner/repo/subPath
       let entry = appState.githubRepos.find(
         (r) =>
+          (r.provider || 'github') === (parsed.provider || 'github') &&
+          (parsed.provider !== 'codeup' || (r.apiEndpoint === parsed.apiEndpoint && r.organizationId === parsed.organizationId && r.repositoryId === parsed.repositoryId)) &&
           r.owner.toLowerCase() === parsed.owner.toLowerCase() &&
           r.repo.toLowerCase() === parsed.repo.toLowerCase() &&
           (r.subPath || '') === (parsed.subPath || '')
@@ -677,6 +689,7 @@ function createApp(options = {}) {
       const isNew = !entry;
       const effectiveToken = token || (entry ? entry.token : '');
       const candidate = {
+        ...parsed,
         id: entry ? entry.id : `gh_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
         owner: parsed.owner,
         repo: parsed.repo,

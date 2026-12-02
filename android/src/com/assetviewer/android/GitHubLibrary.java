@@ -78,8 +78,10 @@ final class GitHubLibrary {
         return new JSONObject(new String(buffer.toByteArray(), StandardCharsets.UTF_8));
     }
     JSONObject connect(JSONObject input) throws Exception {
-        JSONObject config = parse(input.getString("repo"), input.optString("branch"), input.optString("subPath"));
-        String token = input.optString("token").trim(); if (token.contains("\r") || token.contains("\n")) throw new IOException("Token 无效");
+        String provider = input.optString("provider", "github");
+        if (!provider.equals("github") && !provider.equals("codeup") && !provider.equals("gitee")) throw new IOException("不支持的仓库平台");
+        JSONObject config = provider.equals("codeup") ? CodeupProvider.parse(input) : provider.equals("gitee") ? GiteeProvider.parse(input) : parse(input.getString("repo"), input.optString("branch"), input.optString("subPath"));
+        String token = input.optString("token").trim(); if (token.matches("(?s).*[\\x00-\\x1f].*")) throw new IOException("Token 无效");
         config.put("credential", secrets.seal(token));
         JSONObject scanned = scan(config);
         synchronized (stateLock) {
@@ -98,6 +100,15 @@ final class GitHubLibrary {
         return sanitized(scanned);
     }
     private JSONObject scan(JSONObject config) throws Exception {
+        JSONArray entries;
+        String revision;
+        if (config.optString("provider").equals("codeup")) {
+            JSONObject result = CodeupProvider.scan(network, config, secrets.open(config.optString("credential")));
+            entries = result.getJSONArray("entries"); revision = result.getString("revision");
+        } else if (config.optString("provider").equals("gitee")) {
+            JSONObject result = GiteeProvider.scan(network, config, secrets.open(config.optString("credential")));
+            entries = result.getJSONArray("entries"); revision = result.getString("revision");
+        } else {
         Map<String, String> headers = headers(config, "application/vnd.github+json");
         JSONObject metadata = json(api(config), headers, null);
         String branch = config.optString("branch"); if (branch.isEmpty()) branch = metadata.getString("default_branch");
@@ -105,9 +116,9 @@ final class GitHubLibrary {
         String repositoryId = "gh-" + id(config.getString("owner").toLowerCase(Locale.ROOT) + "/" + config.getString("repo").toLowerCase(Locale.ROOT) + ":" + branch + ":" + config.getString("subPath"));
         config.put("id", repositoryId).put("label", config.getString("owner") + "/" + config.getString("repo"));
         JSONObject commit = json(api(config) + "/commits/" + enc(branch), headers, null);
-        String revision = commit.getString("sha"), treeSha = commit.getJSONObject("commit").getJSONObject("tree").getString("sha");
+        revision = commit.getString("sha"); String treeSha = commit.getJSONObject("commit").getJSONObject("tree").getString("sha");
         JSONObject tree = json(api(config) + "/git/trees/" + enc(treeSha) + "?recursive=1", headers, null);
-        JSONArray entries = tree.getJSONArray("tree");
+        entries = tree.getJSONArray("tree");
         if (tree.optBoolean("truncated")) {
             entries = new JSONArray(); Deque<String[]> queue = new ArrayDeque<>(); queue.add(new String[]{treeSha, ""}); int requests = 0;
             while (!queue.isEmpty()) {
@@ -124,6 +135,7 @@ final class GitHubLibrary {
                     else entries.put(new JSONObject(child.toString()).put("path", p));
                 }
             }
+        }
         }
         Map<String, JSONObject> blobs = new LinkedHashMap<>(); String sub = config.getString("subPath");
         for (int i = 0; i < entries.length(); i++) {
@@ -160,7 +172,7 @@ final class GitHubLibrary {
         JSONObject m = new JSONObject().put("id", modelId).put("name", modelName).put("engine", live ? "live2d" : "spine")
             .put("format", live ? modern ? "Live2D Cubism 4" : "Live2D Cubism 2" : "Spine")
             .put("cubismVersion", modern ? 4 : 2).put("source", "github").put("githubRepoId", repo.getString("id"))
-            .put("rootLabel", "GitHub · " + repo.getString("label")).put("relPath", entry).put("relDir", dir(entry))
+            .put("provider", repo.optString("provider", "github")).put("rootLabel", (repo.optString("provider").equals("codeup") ? "Codeup" : repo.optString("provider").equals("gitee") ? "Gitee" : "GitHub") + " · " + repo.getString("label")).put("relPath", entry).put("relDir", dir(entry))
             .put("revision", revision).put("entryUrl", assetUrl(modelId, revision, entry)).put("meta", new JSONObject());
         if (!live) m.put("atlasPath", atlas).put("atlasUrl", assetUrl(modelId, revision, atlas)).put("isBinary", !entry.toLowerCase(Locale.ROOT).endsWith(".json"));
         return m;
@@ -208,6 +220,7 @@ final class GitHubLibrary {
     private JSONObject sanitized(JSONObject r) throws Exception {
         boolean hasToken = !r.optString("credential").isEmpty();
         return new JSONObject().put("id", r.getString("id")).put("owner", r.getString("owner")).put("repo", r.getString("repo"))
+            .put("provider", r.optString("provider", "github")).put("apiEndpoint", r.optString("apiEndpoint")).put("organizationId", r.optString("organizationId")).put("repositoryId", r.optString("repositoryId")).put("gitUsername", r.optString("gitUsername"))
             .put("branch", r.getString("branch")).put("subPath", r.getString("subPath")).put("label", r.getString("label"))
             .put("hasToken", hasToken).put("tokenPreview", hasToken ? "••••••••" : "").put("isPrivate", r.optBoolean("isPrivate"))
             .put("modelCount", r.getJSONArray("models").length()).put("lastScanAt", r.optString("lastScanAt"));
@@ -245,6 +258,14 @@ final class GitHubLibrary {
     }
     private void download(JSONObject repo, String revision, String path, File destination, long limit) throws Exception {
         destination.getParentFile().mkdirs();
+        if (repo.optString("provider").equals("gitee")) {
+            GiteeProvider.download(network, repo, secrets.open(repo.optString("credential")), revision, path, destination, Math.min(FILE_LIMIT, limit));
+            return;
+        }
+        if (repo.optString("provider").equals("codeup")) {
+            CodeupProvider.download(network, repo, secrets.open(repo.optString("credential")), revision, path, destination, Math.min(FILE_LIMIT, limit));
+            return;
+        }
         try (OutputStream out = new FileOutputStream(destination)) {
             network.transfer(api(repo) + "/contents/" + encodedPath(path) + "?ref=" + enc(revision), headers(repo, "application/vnd.github.raw+json"), null, out, Math.min(FILE_LIMIT, limit));
         }

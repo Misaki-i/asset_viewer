@@ -10,7 +10,7 @@
 [![Spine](https://img.shields.io/badge/Spine-3.8%20~%204.2-FF9F1C)](#多引擎渲染与交互)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Web%20%7C%20Android-3B82F6)](#android-独立应用)
 
-参考 [l2d.su](https://l2d.su/) 的三栏卡片工作台设计，基于 **Node.js (Express) + 原生 HTML/CSS/JS + PixiJS + Spine WebGL + Electron** 构建，一站式支持本地模型、远程直链、GitHub 私有库 / Git LFS 与 UnityFS Bundle 解包预览。
+参考 [l2d.su](https://l2d.su/) 的三栏卡片工作台设计，基于 **Node.js (Express) + 原生 HTML/CSS/JS + PixiJS + Spine WebGL + Electron** 构建，一站式支持本地模型、远程直链、GitHub / Codeup / Gitee 仓库、Git LFS 与 UnityFS Bundle 解包预览。
 
 [桌面设计](#桌面端界面设计) · [核心能力](#核心能力) · [快速开始](#快速开始) · [快捷键](#快捷键速查) · [Android](#android-独立应用) · [桌面端打包](#桌面端打包) · [目录结构](#项目结构) · [自动化测试](#自动化测试)
 
@@ -26,7 +26,7 @@
   <img src="docs/desktop-ui-design.png" alt="AssetViewer 桌面三栏工作台设计示意：左侧资源库、中间实时预览舞台、右侧动作与参数面板" width="100%" />
 </p>
 
-- **左侧资源区**：切换模型入口、本地资源库、AssetsStudio 与模型文件结构；支持目录 / ZIP 导入、搜索筛选及 GitHub 仓库接入。
+- **左侧资源区**：切换模型入口、本地资源库、AssetsStudio 与模型文件结构；支持目录 / ZIP 导入、搜索筛选及 GitHub / Codeup / Gitee 仓库接入。
 - **中间预览舞台**：Live2D / Spine 实时渲染，支持拖动、缩放、背景切换、播放控制、全屏与 PNG 截图。
 - **右侧检视区**：切换动作、表情 / 皮肤、参数 / 插槽等面板；Live2D 动作高亮原地更新，持续循环时也可直接切换。
 
@@ -40,7 +40,7 @@
 | :--- | :--- |
 | **Live2D 渲染** | Cubism 2.1 / 3 / 4 / 5 · 智能画布裁切自适应 · 旋转多边形触摸框 · 动作循环与后台预热 · 动作文件名一键整理 |
 | **Spine 渲染** | Spine 3.8 / 4.0 / 4.1 / 4.2 自动版本隔离 · 降采样贴图与 `rotate:270` UV 校正 · PMA 自动探测与自定义着色器 |
-| **资产来源** | 拖拽上传（目录 / 多文件 / ZIP）· 本地磁盘挂载 · 远程 CORS 代理扫描 · GitHub 私有库 + Git LFS + 系统代理 |
+| **资产来源** | 拖拽上传（目录 / 多文件 / ZIP）· 本地磁盘挂载 · 远程 CORS 代理扫描 · GitHub / Codeup / Gitee 私有与公开仓库 · Git LFS · 系统代理 |
 | **UnityFS 解包** | 纯 JS `AssetsStudio` 即时预览（含 ASTC & 原生 Cubism 动作曲线）· Python `UnityPy` 递归批量整理与断点续跑 |
 | **工作台管理** | 左中右三栏分区 · 列表 / 文件夹目录树 · `160×160` WebP 真实头像 · 精准清缓存与安全移除（带二次确认） |
 | **Android 独立应用** | Android 8.0+ · 画廊封面流与悬浮快捷动作条 · 原生沉浸全屏预览 · 实时导入进度（单次 8 GB / 5 万文件）· 后台息屏下载与批量缩略图 |
@@ -64,15 +64,29 @@
 
 ---
 
-### 资产来源与 GitHub 私有库
+### 资产来源与远程仓库
 
 - **本地拖拽与持久化导入**：支持拖入或选择 **模型目录 / 多个文件 / ZIP 压缩包**（磁盘暂存原子导入，保留目录结构并显示上传进度；单目录可超过 500 个文件，单文件上限 250 MB），也支持浏览器内存临时直载。
 - **本地磁盘目录挂载**：在「设置 → 本地目录」中添加任意本机绝对路径，递归扫描并统一索引。
 - **远程 URL 代理扫描**：内置 `/proxy/...` 跨域代理，支持远程模型入口直链与目录页索引扫描。
-- **GitHub 私有 / 公开仓库接入**（「设置 → GitHub 私有库」）：
+- **GitHub 私有 / 公开仓库接入**（「设置 → 远程仓库 → GitHub」）：
   - 支持 `owner/repo`、仓库链接或带分支/子目录的 URL；Token 仅保存于本机 `data/state.json`（已忽略提交，前端仅展示掩码），推荐使用单仓库 `Contents: Read-only` 权限的 **Fine-grained PAT**。
   - **系统代理与 Git LFS 透明支持**：自动识别环境变量及 macOS（`scutil --proxy`）/ Windows 注册表系统代理建立 HTTPS `CONNECT` 隧道，具备 45 秒卡死保护与 `Content-Length` 完整性校验；遇到 **Git LFS** 指针文件（如 `bungaku-moe/AzurLaneLive2D`）自动通过 Git LFS Batch API / `media.githubusercontent.com` 拉取真实二进制文件。
   - **首帧快开 + 动作后台预热**：首帧仅 4 路并发拉取核心文件（带字节级进度条与网速显示），模型出图后自动以 6 路并发 + `gzip/br` 压缩（JSON 体积缩小 8–14 倍）按触摸/常用优先顺序后台静默预热全部 `.motion3.json` 动作包，切换模型自动中止。
+
+#### Codeup 与 Gitee 接入（桌面 / Android）
+
+桌面与 Android 现已支持 **Codeup 私有库扫描、个人访问令牌认证与 Git LFS 下载**。进入「设置 → 远程仓库」选择 Codeup，填写中心版组织 ID，或 Region 实例接入点；LFS 还需填写 Git 用户名。普通文件上限 32MiB，LFS 单文件上限 1GiB；配置步骤、读取权限及验证范围见 [Codeup 接入说明](docs/codeup.md)。
+
+也支持 **Gitee（码云）渠道**：公开库免 Token、私人令牌私有库、分支 / 子目录扫描、固定提交下载与离线缓存，沿用连接后的全部下载询问和缓存管理。LFS 使用标准 Batch 协议、Git 用户名与 Token 认证，并校验长度和 SHA-256；需仓库已开通 LFS 且配额可用。详见 [Gitee 接入说明](docs/gitee.md)。
+
+| 平台 | 仓库与认证配置 | LFS 配置 |
+| :--- | :--- | :--- |
+| GitHub | `owner/repo` 或仓库链接；公开库可不填 Token，私有库推荐单仓库 Contents 只读 PAT | 自动识别指针并下载实体文件 |
+| Codeup | 仓库 ID、完整路径或 HTTPS 克隆地址；中心版组织 ID / Region 接入点；个人访问令牌必填 | Git 用户名、仓库读取权限 |
+| Gitee | `owner/repo` 或 `https://gitee.com/owner/repo.git`；公开库可不填 Token，私有库需 `projects` 权限私人令牌 | 仓库已开通 LFS 且配额可用；认证时需 Git 用户名与 Token |
+
+Codeup / Gitee 的扫描与资源下载固定到提交，缓存按提交隔离；重扫发现新提交后需下载新版本。两者普通文件上限为 32MiB、LFS 单文件上限为 1GiB，另受服务自身限制约束。超过 10GB 的整个模型库可按模型分批下载。Android 使用 Keystore 加密保存 Token，桌面版保存在本机 `data/state.json`，未做磁盘加密；前端仅获得掩码。认证请求限制目标域名，对象下载校验长度和 SHA-256，不自动向对象主机转发仓库 Token。
 
 #### 一次性下载整个仓库的模型（桌面 / Android）
 
@@ -174,7 +188,7 @@ Android 版使用 **原生 Java + WebView**，随 APK 提供全部渲染运行�
 
 ### 界面设计与交互体验
 
-- **模型画廊首页（封面流 + 文件夹双视图）**：默认暗紫画廊风格（支持一键切换浅色外观），顶部集成 `+ 导入`、`GitHub` 与设置入口；手机双列、平板三列、横屏四列自适应固定高度海报网格，开启 `content-visibility` 与轻量缩略图异步加载（画廊不解码原始 4K 贴图图集），多模型滑动流畅不重叠；可随时切至「文件夹」树形视图并按子文件夹批量清缓存。
+- **模型画廊首页（封面流 + 文件夹双视图）**：默认暗紫画廊风格（支持一键切换浅色外观），顶部集成 `+ 导入`、`仓库` 与设置入口；手机双列、平板三列、横屏四列自适应固定高度海报网格，开启 `content-visibility` 与轻量缩略图异步加载（画廊不解码原始 4K 贴图图集），多模型滑动流畅不重叠；可随时切至「文件夹」树形视图并按子文件夹批量清缓存。
 - **全屏舞台 + 悬浮快捷动作条**：去掉传统多行顶栏与竖排侧边条，画布底部悬浮横向滑动 **快捷动作胶囊条**，单手点选即可切换 Live2D 动作 / Spine 动画，不遮挡角色；底部 5 键胶囊栏直达 `动作`、`表情/皮肤`、`背景`、`截图`、`参数/插槽`。
 - **半屏操控抽屉与可视化舞台工具**：打开模型操控或「背景与舞台工具」时以半屏圆角抽屉弹出，上半屏角色保持实时预览与拖拽缩放；工具面板提供 5 种可视化背景色块（雾蓝 / 深邃夜 / 浅色 / 透明格 / 绿幕）、眼神跟随 / 呼吸眨眼 / 热区调试 / PMA 开关与 PNG 截图导出。
 - **原生沉浸全屏预览**：舞台右上角与工具面板均提供 **「全屏预览」** 按钮，一键隐藏全部悬浮 UI 并调用 Android 原生 `WindowInsetsController` / `IMMERSIVE_STICKY` 隐藏系统状态栏与导航栏，右上角保留半透明「退出全屏」胶囊；系统返回键/侧滑手势支持逐层退回（关闭弹窗 → 退出全屏 → 收起抽屉 → 返回画廊）。
@@ -185,9 +199,9 @@ Android 版使用 **原生 Java + WebView**，随 APK 提供全部渲染运行�
 - **系统文件导入与实时进度**：支持选择完整目录、ZIP 或多选文件复制到应用内部存储；导入时弹出全局进度卡片，实时显示当前阶段（复制 / 解压 / 扫描 / 写入）、已处理文件数、字节大小与当前文件名。
 - **大容量导入与下载限额**：本机导入上限为单次最多 **50,000 个文件**、单文件 **1 GB**、复制/解压后合计 **8 GB**（流式校验越界路径与重复文件，识别成功后再发布）；GitHub 模型单文件上限 **1 GB**、单模型 **4 GB**。
 - **离线模型库与批量清缓存**：支持 Live2D Cubism 2 / 3 / 4 / 5、Spine 3.8 / 4.0 / 4.1 / 4.2；模型、收藏和缩略图重启保留；支持单模型、子文件夹批量清缓存（`POST /api/models/clear-cache-batch`）与设置内一键清除全部缓存。
-- **GitHub 接入与息屏下载**：支持公开库、Token 私有库（Android Keystore AES-GCM 加密保存）、分支/子目录与 Git LFS（长度与 SHA-256 校验）。下载队列由 `DownloadService` 独立线程与前台服务执行（持唤醒锁、通知栏进度与「完成当前模型后停止」），不阻塞本地界面操作，并在下载期间自动保护缓存/仓库写操作；重启恢复历史已结束任务时不会重复弹出完成提示。
+- **远程仓库接入与息屏下载**：支持 GitHub / Codeup / Gitee（各平台配置要求见上文）、Token 私有库（Android Keystore AES-GCM 加密保存）、分支/子目录与 Git LFS（长度与 SHA-256 校验）。下载队列由 `DownloadService` 独立线程与前台服务执行（持唤醒锁、通知栏进度与「完成当前模型后停止」），不阻塞本地界面操作，并在下载期间自动保护缓存/仓库写操作；重启恢复历史已结束任务时不会重复弹出完成提示。
 
-Android 当前不提供任意远程 URL 扫描、UnityFS 解包、Python 批量整理及动作文件重命名，也不包含示例模型；可导入自己的模型或连接 GitHub 仓库获取资源。
+Android 当前不提供任意远程 URL 扫描、UnityFS 解包、Python 批量整理及动作文件重命名，也不包含示例模型；可导入自己的模型或连接 GitHub / Codeup / Gitee 仓库获取资源。
 
 ### 构建与安装
 
@@ -211,7 +225,7 @@ npm run build:apk
 
 Android 与桌面共用 `public/` 中的页面、主要交互、翻译和渲染引擎。修改这些文件后，执行 `npm run build:apk` 会自动将最新资源复制进 APK；手机上已安装的版本需要重新安装更新，不会自动同步。
 
-Android 的文件访问、GitHub、凭据与缓存由 Java 层实现，手机布局由 `public/css/android.css` 单独适配。修改桌面 `server.js` 或 Electron 功能时，需要按功能另行适配 Android 原生层。完整说明见 [Android 文档](android/README.md)。
+Android 的文件访问、GitHub / Codeup / Gitee、凭据与缓存由 Java 层实现，手机布局由 `public/css/android.css` 单独适配。修改桌面 `server.js` 或 Electron 功能时，需要按功能另行适配 Android 原生层。当前 APK 构建版本号为 **8**，使用相同本地开发签名时可覆盖安装保留数据。完整说明见 [Android 文档](android/README.md)。
 
 ---
 
@@ -247,8 +261,8 @@ Windows 便携版 `.exe` 关闭时仅清理临时解压程序文件，所有用�
 ```text
 AssetViewerData/
 ├── data/
-│   ├── state.json          # GitHub 仓库配置与 Token、收藏、挂载目录、隐藏项
-│   ├── github-cache/       # GitHub 模型与动作本地磁盘缓存
+│   ├── state.json          # 远程仓库配置与 Token、收藏、挂载目录、隐藏项
+│   ├── github-cache/       # GitHub / Codeup / Gitee 模型与动作缓存
 │   └── thumbnails/         # 160x160 WebP 角色缩略图
 └── models/
     └── uploads/            # 导入或 UnityFS 解包生成的模型
@@ -280,6 +294,8 @@ AssetViewer/
 ├── lib/
 │   ├── scanner.js                 # 本地 Live2D / Spine 递归扫描器
 │   ├── github.js                  # GitHub API 扫描、Git LFS 解析与精准缓存管理
+│   ├── codeup.js                  # Codeup 中心 / Region 扫描、令牌认证与 LFS 下载
+│   ├── gitee.js                   # Gitee API v5 公开 / 私有库扫描与 LFS 下载
 │   ├── github-model-references.js # 完整下载所需的模型与共享资源引用解析
 │   ├── net.js                     # 系统代理探测、HTTPS CONNECT 隧道、gzip/br 解压与超时保护
 │   ├── remote.js                  # 远程 URL 安全校验与目录扫描
@@ -326,7 +342,14 @@ node scripts/test-github.js
 # 使用模拟下载响应，验证完整资源、共享引用、清缓存与用户数据保留
 npm run test:github-download-all
 
-# Android 本机模型库、路径与容量限制、GitHub/LFS 和离线缓存逻辑
+# Codeup / Gitee 扫描、认证、LFS 校验、缓存版本隔离与整模型下载
+npm run test:codeup
+npm run test:gitee
+
+# 可选：真实 Gitee 公开库元数据、提交、目录树与文件读取
+node scripts/test-gitee.js --live
+
+# Android 本机模型库、路径与容量限制、三种仓库 / LFS 和离线缓存逻辑
 npm run test:android
 
 # 桌面 Chromium 中验证手机横竖屏、仓库下载弹窗、停止/失败与清缓存流程
@@ -339,3 +362,5 @@ npm run test:android:github-live
 Android 的 JVM 检查使用 Android 接口测试替身；首次运行通过内置代理模块下载带固定 SHA-256 校验的 JSON 测试依赖。界面检查需先执行 `npm run build:apk`，会自动探测 Windows / macOS / Linux 本机 Chrome（也可用 `CHROME_PATH` 覆盖）；截图及测试依赖位于已忽略的 `android/build/`。
 
 当前已验证 APK 编译、签名和对齐、本机模型库与 GitHub/LFS 逻辑、子文件夹批量清缓存、实时导入进度弹层、画廊批量生成缩略图、手机/平板多卡片画廊无重叠布局、原生沉浸全屏预览、批量下载与缓存清理界面。
+
+Codeup / Gitee 新增测试覆盖私有令牌隔离、分支与子目录扫描、LFS 长度 / SHA-256 失败、失败重试、离线重开与新提交缓存隔离；Android JVM 回归共 524 项检查通过，移动界面测试验证平台切换、配置提交、全部下载确认与令牌掩码。真实 Gitee 公开库扫描和文件读取已验证；Codeup 真实连接、两平台真实私有库 / LFS 及 Android 真机仍待验收。Google Play 隐私政策草稿与数据安全核对笔记已同步新增渠道的数据流。
