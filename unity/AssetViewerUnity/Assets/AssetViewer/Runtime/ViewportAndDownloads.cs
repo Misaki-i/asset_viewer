@@ -20,7 +20,15 @@ namespace AssetViewer.UnityApp {
             downloadText.text=$"下载 {detail["processed"]}/{detail["total"]} · {detail["currentName"]}\n{detail["filesDone"]}/{detail["filesTotal"]} 文件 · {Bytes((long?)detail["bytes"]??0)}\n{detail["file"]}";
             if(downloadMeter!=null){downloadMeter.highValue=Mathf.Max(1,(float?)detail["total"]??1);downloadMeter.value=(float?)detail["processed"]??0;}
             if(running){activeDownload=id;return;}string terminal=id+"/"+status;if(status=="idle"||terminal==lastTerminal)return;lastTerminal=terminal;
-            if(activeDownload==id&&id.Length>0){int failed=(detail["failed"] as JArray)?.Count??0;Toast(failed>0?"下载结束，失败 "+failed+" 个模型。可在仓库中重试。":status=="stopped"?"下载已停止，已完成的缓存会保留。":"下载完成",6);activeDownload="";}
+            if(activeDownload==id&&id.Length>0){
+                var failures=detail["failed"] as JArray;
+                string message=(string)detail["message"];
+                if(string.IsNullOrEmpty(message)){
+                    if(failures?.Count>0)message=$"下载结束，失败 {failures.Count} 个模型。\n{failures[0]}";
+                    else message=status=="stopped"?"下载已停止，已完成的缓存会保留。":"下载完成";
+                }
+                Toast(message,10);activeDownload="";
+            }
             _=Guard(Refresh);
         }
     }

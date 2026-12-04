@@ -256,6 +256,24 @@ final class GitHubLibrary {
             for (int i = 0; i < motions.length(); i++) { JSONObject motion = motions.getJSONObject(i); reference(required, entry, motion.optString(modern ? "File" : "file")); reference(required, entry, motion.optString(modern ? "Sound" : "sound")); }
         }
     }
+    private void downloadGitHubBlob(JSONObject repo, String revision, String path, File destination, long limit) throws Exception {
+        String encoded = encodedPath(path);
+        if (!repo.optBoolean("isPrivate", true)) {
+            String raw = "https://raw.githubusercontent.com/" + enc(repo.getString("owner")) + "/" + enc(repo.getString("repo")) + "/" + enc(revision) + "/" + encoded;
+            try (OutputStream out = new FileOutputStream(destination)) {
+                network.transfer(raw, Collections.emptyMap(), null, out, limit);
+                return;
+            } catch (GitHubHttp.ResponseFailure e) {
+                if (e.rateLimited || (e.status != 403 && e.status != 404 && e.status < 500)) throw e;
+            } catch (UnknownHostException | ConnectException | SocketTimeoutException e) {
+                if (Thread.currentThread().isInterrupted()) throw e;
+            }
+        }
+        try (OutputStream out = new FileOutputStream(destination)) {
+            network.transfer(api(repo) + "/contents/" + encoded + "?ref=" + enc(revision), headers(repo, "application/vnd.github.raw+json"), null, out, limit);
+        }
+    }
+
     private void download(JSONObject repo, String revision, String path, File destination, long limit) throws Exception {
         destination.getParentFile().mkdirs();
         if (repo.optString("provider").equals("gitee")) {
@@ -266,9 +284,7 @@ final class GitHubLibrary {
             CodeupProvider.download(network, repo, secrets.open(repo.optString("credential")), revision, path, destination, Math.min(FILE_LIMIT, limit));
             return;
         }
-        try (OutputStream out = new FileOutputStream(destination)) {
-            network.transfer(api(repo) + "/contents/" + encodedPath(path) + "?ref=" + enc(revision), headers(repo, "application/vnd.github.raw+json"), null, out, Math.min(FILE_LIMIT, limit));
-        }
+        downloadGitHubBlob(repo, revision, path, destination, Math.min(FILE_LIMIT, limit));
         if (destination.length() <= 2048) {
             String pointer = read(destination);
             if (pointer.startsWith("version https://git-lfs.github.com/spec/v1")) {
@@ -287,7 +303,8 @@ final class GitHubLibrary {
                     if (object.has("error")) throw new IOException("Git LFS 对象不可用，请检查仓库 LFS 配额和读取权限");
                     action = object.getJSONObject("actions").getJSONObject("download");
                 } catch (Exception e) {
-                    if (repo.optBoolean("isPrivate")) throw e;
+                    if (repo.optBoolean("isPrivate", true) || Thread.currentThread().isInterrupted() ||
+                        (e instanceof GitHubHttp.ResponseFailure && ((GitHubHttp.ResponseFailure) e).rateLimited)) throw e;
                     // Public repositories can also download LFS objects from GitHub's media endpoint.
                 }
                 Map<String, String> actionHeaders = new HashMap<>();

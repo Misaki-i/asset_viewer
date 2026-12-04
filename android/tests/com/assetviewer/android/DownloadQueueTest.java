@@ -30,6 +30,14 @@ public final class DownloadQueueTest {
             check(queue.snapshot().getJSONArray("failed").length() == 1, "Failure recorded");
             check(queue.snapshot().getString("status").equals("partial"), "Partial completion reported");
             queue.begin("repository", "repo", "");
+            queue.run(models, model -> {
+                if (model.getString("id").equals("m1")) throw GitHubHttp.forbidden(403, "0", null, "90", "", System.currentTimeMillis());
+                if (model.getString("id").equals("m2")) throw new AssertionError("Rate-limited queue must not download the next model");
+                return model.put("cached", true);
+            });
+            check(queue.snapshot().getInt("done") == 1 && queue.snapshot().getInt("processed") == 2, "Rate limit stops remaining downloads and keeps completed progress");
+            check(queue.snapshot().getString("status").equals("partial") && queue.snapshot().getString("message").contains("已限流"), "Rate limit reason reaches the UI");
+            queue.begin("repository", "repo", "");
             boolean duplicate = false;
             try { queue.begin("repository", "repo", ""); } catch (IOException expected) { duplicate = true; }
             check(duplicate, "Duplicate queue rejected");

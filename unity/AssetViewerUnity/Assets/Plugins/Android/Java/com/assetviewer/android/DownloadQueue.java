@@ -64,6 +64,7 @@ final class DownloadQueue {
                         .put("file", "").put("filesDone", 0).put("filesTotal", 0).put("bytes", 0);
                     publish(true);
                 }
+                boolean rateLimited = false;
                 try {
                     JSONObject result = runner.prepare(model);
                     if (!result.optBoolean("cached")) throw new IOException("模型未完整下载");
@@ -71,9 +72,14 @@ final class DownloadQueue {
                     synchronized (this) { if (!running()) throw new InterruptedIOException("下载已中断"); state.put("done", state.getInt("done") + 1); }
                 } catch (Exception e) {
                     if (Thread.currentThread().isInterrupted()) throw e;
-                    synchronized (this) { state.getJSONArray("failed").put(model.getString("name") + ": " + e.getMessage()); }
+                    rateLimited = e instanceof GitHubHttp.ResponseFailure && ((GitHubHttp.ResponseFailure) e).rateLimited;
+                    synchronized (this) {
+                        state.getJSONArray("failed").put(model.getString("name") + ": " + e.getMessage());
+                        if (rateLimited) state.put("message", e.getMessage());
+                    }
                 }
                 synchronized (this) { state.put("processed", state.getInt("processed") + 1); publish(true); }
+                if (rateLimited) break;
             }
             synchronized (this) {
                 if (running()) state.put("status", stop ? "stopped" : state.getJSONArray("failed").length() > 0 ? "partial" : "complete").put("running", false);

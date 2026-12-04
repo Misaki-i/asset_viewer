@@ -1,11 +1,11 @@
 {
   "AndroidTokenVault.java": "c601598653f45ff3b85eef3660f831e1c618fab7e30150bb95a1088c6abb2b2d",
   "CodeupProvider.java": "bf61fba12d7e03f8cb7761018cfaa3a43e94c9c25ea86d46c8fcef3e25c22658",
-  "DownloadQueue.java": "49ca326e5d6b5ff265f5f2aeb4697374b753492e8c00fc0ff0679a719e1fa553",
+  "DownloadQueue.java": "5ab0dec1247e4cf077b9081310350e56f4ae556a6dbaa698fea8249d1200f00f",
   "DownloadService.java": "3f04fca3e22284ee36eba1214a8702b690479390bc01bad056d122ea88a836f8",
   "GiteeProvider.java": "ae83baf443b6e901dc48934657414408c0dbd54e1401dfda0b819fe79bedd4c6",
-  "GitHubHttp.java": "feac8511e3886d5551abc95f5250c040443e38050232658eeff63927eb4d2704",
-  "GitHubLibrary.java": "8b7e17b9e3fd209949e497896761e79a088c9a4a9e8aab0f7488c0167ce02a0b",
+  "GitHubHttp.java": "8ed12c18b91a6f382b77fa1c3ff9e6cb1624afaf82acf842f3c3a155dce4f983",
+  "GitHubLibrary.java": "1d52da4c4adb39293ddf17b3cf97b7b3a790bbfa25eefd8d3a40f42689aeabff",
   "ModelImporter.java": "edf6f3c84e08d93506020de9db18bc402361c020e1146f729de030c0c687787a",
   "OfflineLibrary.java": "4c2de4e0b014f600e2f874104cb75a8c5f068947d5f6e4da7db38103af951b8c"
 }

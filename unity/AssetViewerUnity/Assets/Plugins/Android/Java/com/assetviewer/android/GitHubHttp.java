@@ -2,10 +2,56 @@ package com.assetviewer.android;
 
 import java.io.*;
 import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.text.DateFormat;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 
 /** Native repository requests; arbitrary WebView networking stays disabled. */
 final class GitHubHttp implements GitHubLibrary.Transport {
+    static final class ResponseFailure extends IOException {
+        final int status;
+        final boolean rateLimited;
+
+        ResponseFailure(int status, boolean rateLimited, String message) {
+            super(message);
+            this.status = status;
+            this.rateLimited = rateLimited;
+        }
+    }
+
+    private static long seconds(String value) {
+        try { return Long.parseLong(value); }
+        catch (NumberFormatException ignored) { return 0; }
+    }
+
+    static ResponseFailure forbidden(int status, String remaining, String reset, String retryAfter, String body, long now) {
+        boolean exhausted = "0".equals(remaining);
+        boolean limited = status == 429 || exhausted || retryAfter != null || body.toLowerCase(Locale.ROOT).contains("rate limit");
+        if (!limited) return new ResponseFailure(status, false,
+            "GitHub 拒绝访问（403）。请检查 Token 的仓库访问范围、Contents 读取权限和组织授权。");
+
+        long retryAt = exhausted ? TimeUnit.SECONDS.toMillis(seconds(reset)) : 0;
+        long delay = TimeUnit.SECONDS.toMillis(seconds(retryAfter));
+        if (delay > 0) retryAt = Math.max(retryAt, now + Math.min(delay, Long.MAX_VALUE - now));
+        String retry = retryAt > now ? "请在 " + DateFormat.getDateTimeInstance().format(new Date(retryAt)) + " 后重试。" : "请至少等待 1 分钟后重试。";
+        return new ResponseFailure(status, true, "GitHub 请求已限流（" + status + "）。" + retry);
+    }
+
+    private static String errorText(HttpURLConnection connection) {
+        try (InputStream input = connection.getErrorStream()) {
+            if (input == null) return "";
+            ByteArrayOutputStream body = new ByteArrayOutputStream();
+            byte[] buffer = new byte[2048];
+            while (body.size() < buffer.length) {
+                int count = input.read(buffer, 0, buffer.length - body.size());
+                if (count < 0) break;
+                body.write(buffer, 0, count);
+            }
+            return new String(body.toByteArray(), StandardCharsets.UTF_8);
+        } catch (IOException ignored) { return ""; }
+    }
+
     static void validate(URL url) throws IOException {
         String host = url.getHost().toLowerCase(Locale.ROOT);
         if (!"https".equals(url.getProtocol()) || (url.getPort() != -1 && url.getPort() != 443) || url.getUserInfo() != null ||
@@ -43,9 +89,17 @@ final class GitHubHttp implements GitHubLibrary.Transport {
                     url = next; continue;
                 }
                 if (status == 401) throw new IOException(service + " Token 无效或已过期（401），请重新填写。");
-                if (status == 403 || status == 429) throw new IOException(service + " 权限不足或达到请求限额（" + status + "），请检查读取权限或稍后重试。");
-                if (status == 404) throw new IOException(service + " 仓库、分支或文件不存在（404），请检查接入点及私有仓库读取权限。");
-                if (status < 200 || status >= 300) throw new IOException(service + " 请求失败（HTTP " + status + "）");
+                if (status == 403 || status == 429) {
+                    if (service.equals("GitHub")) {
+                        String remaining = connection.getHeaderField("X-RateLimit-Remaining");
+                        String retryAfter = connection.getHeaderField("Retry-After");
+                        String error = status == 403 && !"0".equals(remaining) && retryAfter == null ? errorText(connection) : "";
+                        throw forbidden(status, remaining, connection.getHeaderField("X-RateLimit-Reset"), retryAfter, error, System.currentTimeMillis());
+                    }
+                    throw new IOException(service + " 权限不足或达到请求限额（" + status + "），请检查读取权限或稍后重试。");
+                }
+                if (status == 404) throw new ResponseFailure(status, false, service + " 仓库、分支或文件不存在（404），请检查接入点及私有仓库读取权限。");
+                if (status < 200 || status >= 300) throw new ResponseFailure(status, false, service + " 请求失败（HTTP " + status + "）");
                 long expected = connection.getContentLengthLong(), count = 0;
                 if (expected > limit) throw new IOException(service + " 文件超过下载容量限制；大文件请使用 Git LFS");
                 try (InputStream input = connection.getInputStream()) {

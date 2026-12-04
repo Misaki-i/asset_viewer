@@ -18,10 +18,12 @@ public final class GitHubLibraryTest {
         final Map<String, byte[]> assets = new LinkedHashMap<>();
         final String token;
         byte[] lfs = "real moc3 bytes".getBytes(StandardCharsets.UTF_8);
-        boolean offline, truncated, corrupt, batchDenied;
-        int requests, lfsRequests;
+        boolean offline, truncated, corrupt, batchDenied, privateRepo;
+        String rawMissing = "";
+        int requests, lfsRequests, contentsRequests, rawRequests;
         Fixture(String token) throws Exception {
             this.token = token;
+            privateRepo = !token.isEmpty();
             put("models/Hero/Hero.model3.json", "{\"FileReferences\":{\"Moc\":\"Hero.moc3\",\"Textures\":[\"textures/Hero.png\"],\"Physics\":\"Hero.physics3.json\",\"Motions\":{\"Idle\":[{\"File\":\"motions/idle.motion3.json\",\"Sound\":\"../shared/voice.wav\"}]},\"Expressions\":[{\"File\":\"face.exp3.json\"}]}}");
             put("models/Hero/Hero.moc3", "version https://git-lfs.github.com/spec/v1\noid sha256:" + hash(lfs) + "\nsize " + lfs.length + "\n");
             put("models/Hero/textures/Hero.png", "texture"); put("models/Hero/Hero.physics3.json", "{}"); put("models/Hero/motions/idle.motion3.json", "{}"); put("models/Hero/face.exp3.json", "{}"); put("models/shared/voice.wav", "voice");
@@ -36,17 +38,27 @@ public final class GitHubLibraryTest {
             requests++; URI uri = URI.create(address); String path = uri.getPath(); byte[] bytes;
             if (uri.getHost().equals("api.github.com")) {
                 check(!token.isEmpty() ? ("Bearer " + token).equals(headers.get("Authorization")) : !headers.containsKey("Authorization"), "Native API auth scoped correctly");
-                if (path.equals("/repos/owner/repo")) bytes = ("{\"default_branch\":\"feature/test\",\"private\":" + !token.isEmpty() + "}").getBytes(StandardCharsets.UTF_8);
+                if (path.equals("/repos/owner/repo")) bytes = ("{\"default_branch\":\"feature/test\",\"private\":" + privateRepo + "}").getBytes(StandardCharsets.UTF_8);
                 else if (path.contains("/commits/")) bytes = ("{\"sha\":\"" + SHA + "\",\"commit\":{\"tree\":{\"sha\":\"root-tree\"}}}").getBytes(StandardCharsets.UTF_8);
                 else if (path.contains("/git/trees/")) {
                     JSONObject tree = new JSONObject().put("truncated", truncated && uri.getQuery() != null); JSONArray entries = new JSONArray();
                     if (!tree.getBoolean("truncated")) for (String name : assets.keySet()) entries.put(new JSONObject().put("path", name).put("type", "blob").put("mode", "100644").put("sha", "fixture").put("size", assets.get(name).length));
                     bytes = tree.put("tree", entries).toString().getBytes(StandardCharsets.UTF_8);
                 } else if (path.contains("/contents/")) {
+                    contentsRequests++;
                     check(uri.getQuery().equals("ref=" + SHA), "Downloads use pinned commit");
                     String p = path.substring(path.indexOf("/contents/") + 10); bytes = assets.get(p);
                     if (bytes == null) throw new IOException("Missing fixture asset: " + p);
                 } else throw new IOException("Unexpected fixture API route");
+            } else if (uri.getHost().equals("raw.githubusercontent.com")) {
+                rawRequests++;
+                String prefix = "/owner/repo/" + SHA + "/";
+                check(path.startsWith(prefix), "Public raw files use pinned commit");
+                check(!headers.containsKey("Authorization"), "Public raw requests never forward the PAT");
+                String asset = path.substring(prefix.length());
+                if (asset.equals(rawMissing)) throw new GitHubHttp.ResponseFailure(404, false, "Raw file unavailable");
+                bytes = assets.get(asset);
+                if (bytes == null) throw new IOException("Missing raw fixture asset: " + asset);
             } else if (uri.getHost().equals("github.com")) {
                 if (batchDenied) throw new IOException("fixture batch unavailable");
                 lfsRequests++; check(body != null, "LFS uses batch POST");
@@ -77,6 +89,15 @@ public final class GitHubLibraryTest {
                 boolean rejected = false; try { GitHubHttp.validate(new URL(url)); } catch (IOException e) { rejected = true; } check(rejected, "Reject unsafe download URL");
             }
             GitHubHttp.validate(new URL("https://api.github.com/repos/a/b"));
+            long now = 1700000000000L;
+            String resetTime = java.text.DateFormat.getDateTimeInstance().format(new Date(now + 3600000));
+            check(GitHubHttp.forbidden(403, "0", "1700003600", null, "", now).getMessage().contains(resetTime), "Primary limit reports reset time");
+            check(GitHubHttp.forbidden(403, "0", "1700003600", null, "", now).rateLimited, "GitHub 403 with zero remaining is a primary limit");
+            check(GitHubHttp.forbidden(403, "12", null, null, "You have exceeded a secondary rate limit", now).rateLimited, "GitHub identifies secondary limits from the error body");
+            String retryTime = java.text.DateFormat.getDateTimeInstance().format(new Date(now + 90000));
+            GitHubHttp.ResponseFailure retry = GitHubHttp.forbidden(429, null, null, "90", "", now);
+            check(retry.rateLimited && retry.getMessage().contains(retryTime), "GitHub 429 honors Retry-After");
+            check(!GitHubHttp.forbidden(403, "12", null, null, "Resource not accessible by personal access token", now).rateLimited, "GitHub repository permission errors are distinct from limits");
             Context context = new Context(root); Fixture fixture = new Fixture("private-test-token");
             OfflineLibrary lib = new OfflineLibrary(context, fixture, new AndroidTokenVault(context));
             JSONObject connected = call(lib, "/api/github/repos", "POST", new JSONObject().put("repo", "owner/repo").put("subPath", "models").put("token", fixture.token));
@@ -88,6 +109,7 @@ public final class GitHubLibraryTest {
             for (int i = 0; i < models.length(); i++) if (models.getJSONObject(i).getString("engine").equals("live2d")) live = models.getJSONObject(i).getString("id"); else spine = models.getJSONObject(i).getString("id");
             JSONObject prepared = call(lib, "/api/models/" + live + "/prefetch", "POST", null).getJSONObject("model");
             check(prepared.getBoolean("cached") && fixture.lfsRequests == 1, "Private LFS model downloaded to complete offline cache");
+            check(fixture.rawRequests == 0 && fixture.contentsRequests == 7, "Private assets use authenticated Contents API");
             JSONArray files = call(lib, "/api/models/" + live + "/files", "GET", null).getJSONArray("files");
             check(files.length() == 7, "All Live2D references include motions, expressions and parent-folder audio");
             boolean audio = false; for (int i = 0; i < files.length(); i++) audio |= files.getJSONObject(i).getString("relPath").equals("models/shared/voice.wav");
@@ -130,6 +152,16 @@ public final class GitHubLibraryTest {
             String publicLive = null; JSONArray publicModels = publicLibrary.models();
             for (int i = 0; i < publicModels.length(); i++) if (publicModels.getJSONObject(i).getString("engine").equals("live2d")) publicLive = publicModels.getJSONObject(i).getString("id");
             check(publicLibrary.prepare(publicLive).getBoolean("cached"), "Public LFS falls back to media endpoint if batch is unavailable");
+            check(publicRepo.rawRequests == 7 && publicRepo.contentsRequests == 0, "Public download consumes no per-file REST requests");
+            Fixture authenticatedPublic = new Fixture("public-test-token");
+            authenticatedPublic.privateRepo = false;
+            authenticatedPublic.rawMissing = "models/Hero/textures/Hero.png";
+            File publicTokenDir = new File(root, "public-token");
+            publicTokenDir.mkdirs();
+            GitHubLibrary publicTokenLibrary = new GitHubLibrary(publicTokenDir, authenticatedPublic, new AndroidTokenVault(context));
+            publicTokenLibrary.connect(new JSONObject().put("repo", "owner/repo").put("subPath", "models").put("token", authenticatedPublic.token));
+            check(publicTokenLibrary.prepare(publicLive).getBoolean("cached"), "Public raw failure falls back to the authenticated API");
+            check(authenticatedPublic.rawRequests == 7 && authenticatedPublic.contentsRequests == 1, "Only the unavailable public raw file uses REST");
             Context clearContext = new Context(new File(root, "public"));
             OfflineLibrary clearLibrary = new OfflineLibrary(clearContext, publicRepo, new AndroidTokenVault(clearContext));
             File imported = new File(clearLibrary.root, "keep"); imported.mkdirs();
