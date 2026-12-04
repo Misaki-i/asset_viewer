@@ -180,6 +180,8 @@ npm run electron
 
 ## Android 独立应用
 
+新增 **Unity 2022.3.62f3 原生 Android 迁移工程**，位于 [`unity/AssetViewerUnity`](unity/AssetViewerUnity)。界面使用 UI Toolkit，模型使用 Unity 原生 Cubism / Spine 渲染，复用 Android 的导入、仓库、Keystore 与后台下载模块，不使用 WebView。项目结构、构建方法、功能矩阵和未完成的 Cubism 2.1 兼容范围见 [Unity 工程说明](unity/README.md)；原 Android APK 构建流程保持独立。
+
 Android 版使用 **原生 Java + WebView**，随 APK 提供全部渲染运行时，不依赖电脑、Node.js 服务、Electron 或 Python。本机导入与已完整缓存的模型可离线使用；连接 GitHub、扫描和首次下载需要联网。
 
 <p align="center">

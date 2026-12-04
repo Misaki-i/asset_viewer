@@ -1,0 +1,7 @@
+{
+  "package": "CubismSdkForUnity-5-r.4.2.unitypackage",
+  "sha256": "65af0aa2745ffb93f4f846621acfce1df6f27735f4f6dac5ee9bbff12a4d4e8c",
+  "source": "https://www.live2d.com/en/sdk/download/unity/",
+  "renderer": "BiRP",
+  "samplesIncluded": false
+}

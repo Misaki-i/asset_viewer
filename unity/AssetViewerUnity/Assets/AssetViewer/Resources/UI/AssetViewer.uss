@@ -1,0 +1,60 @@
+.app { flex-grow: 1; background-color: #15141c; color: #eeeaf5; font-size: 15px; }
+.light { background-color: #f5f2fa; color: #242035; }
+.header { flex-direction: row; align-items: center; justify-content: space-between; padding: 18px 18px 10px; }
+.brand { font-size: 25px; -unity-font-style: bold; }
+.muted { color: #9992ac; font-size: 12px; white-space: normal; }
+.row { flex-direction: row; align-items: center; flex-wrap: wrap; }
+.grow { flex-grow: 1; }
+Button { background-color: #292533; color: #eeeaf5; border-width: 0; border-radius: 13px; padding: 10px 14px; margin: 3px; min-height: 38px; -unity-text-align: middle-center; }
+Button:hover { background-color: #3a314e; }
+Button:active { background-color: #54416e; }
+Button.primary { background-color: #a48afa; color: #171321; -unity-font-style: bold; }
+Button.active { background-color: #554173; color: #f5eeff; }
+Button.danger { color: #ffa7b5; background-color: #432733; }
+Button.small { padding: 7px 10px; min-height: 31px; font-size: 12px; }
+.search { margin: 8px 18px; }
+TextField { margin-top: 7px; margin-bottom: 7px; }
+TextField > .unity-base-field__input { background-color: #24212d; color: #f2eff9; border-color: #3e374d; border-width: 1px; border-radius: 12px; padding: 10px 12px; min-height: 41px; }
+TextField > .unity-base-field__label { min-width: 60px; }
+DropdownField { margin-top: 8px; margin-bottom: 8px; }
+DropdownField .unity-base-popup-field__input { background-color: #302a3e; color: white; border-radius: 12px; min-height: 42px; padding: 8px; }
+.chips { flex-direction: row; margin: 2px 15px 10px; flex-shrink: 0; }
+.content { flex-grow: 1; }
+.grid { flex-direction: row; flex-wrap: wrap; padding: 5px 13px 85px; }
+.card { width: 47%; height: 242px; background-color: #24212d; border-radius: 18px; margin: 5px 1.5%; padding: 0; overflow: hidden; flex-shrink: 0; }
+.card-art { height: 162px; flex-shrink: 0; background-color: #302a40; -unity-background-scale-mode: scale-to-fit; }
+.card-placeholder { font-size: 46px; -unity-text-align: middle-center; flex-grow: 1; color: #ba9feb; }
+.card-info { padding: 9px 11px; }
+.card-name { font-size: 15px; -unity-font-style: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.badge { font-size: 10px; color: #bda6f2; margin-top: 4px; white-space: normal; }
+.card-actions { position: absolute; right: 5px; top: 5px; flex-direction: row; }
+.card-actions Button { background-color: rgba(21,19,30,.8); min-height: 25px; padding: 5px 8px; font-size: 11px; }
+.empty { margin: 65px 25px; padding: 25px; align-items: center; }
+.empty-title { font-size: 23px; -unity-font-style: bold; margin-bottom: 13px; }
+.nav { position: absolute; left: 55px; right: 55px; bottom: 20px; background-color: rgba(43,36,60,.96); border-radius: 25px; flex-direction: row; justify-content: center; padding: 5px; }
+.stage { position: absolute; left: 0; right: 0; top: 0; bottom: 0; }
+.stage-image { position: absolute; left: 0; right: 0; top: 0; bottom: 0; }
+.stage-title { position: absolute; left: 12px; right: 12px; top: 12px; flex-direction: row; align-items: center; }
+.stage-name { flex-grow: 1; font-size: 17px; margin-left: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.actions { position: absolute; left: 12px; right: 12px; bottom: 85px; background-color: rgba(27,24,37,.92); border-radius: 20px; padding: 7px; }
+.dock { position: absolute; bottom: 20px; left: 12px; right: 12px; flex-direction: row; justify-content: space-around; background-color: rgba(43,36,60,.96); border-radius: 25px; padding: 5px; }
+.dock Button { padding: 8px 10px; font-size: 12px; background-color: rgba(0,0,0,0); }
+.overlay { position: absolute; left: 0; right: 0; top: 0; bottom: 0; background-color: rgba(0,0,0,.5); justify-content: flex-end; }
+.sheet { max-height: 85%; min-height: 50%; background-color: #1e1b29; border-top-left-radius: 24px; border-top-right-radius: 24px; padding: 12px 18px 24px; }
+.sheet-title { font-size: 21px; -unity-font-style: bold; flex-grow: 1; margin: 9px 2px; }
+.sheet-tabs { flex-direction: row; flex-wrap: wrap; margin-bottom: 12px; }
+.group { margin-top: 8px; margin-bottom: 12px; padding: 15px; background-color: #25212f; border-radius: 16px; }
+.group-title { font-size: 17px; -unity-font-style: bold; margin-bottom: 9px; }
+.body-text { white-space: normal; margin-bottom: 9px; color: #aaa1bb; font-size: 13px; }
+.control { margin-top: 8px; margin-bottom: 8px; }
+.confirmation { position: absolute; left: 0; right: 0; top: 0; bottom: 0; background-color: rgba(0,0,0,.75); align-items: center; justify-content: center; }
+.dialog { width: 90%; max-width: 510px; padding: 22px; border-radius: 22px; background-color: #2a2436; }
+.dialog Label { white-space: normal; margin-bottom: 17px; font-size: 17px; }
+.toast { position: absolute; left: 18px; right: 18px; top: 50px; background-color: #51406f; color: white; padding: 15px 18px; border-radius: 14px; white-space: normal; }
+.progress { position: absolute; left: 14px; right: 14px; top: 8px; background-color: #352943; border-radius: 16px; padding: 12px; }
+.progress Label { white-space: normal; font-size: 12px; }
+.file-row { padding: 10px 0; border-bottom-width: 1px; border-bottom-color: #373040; white-space: normal; font-size: 12px; }
+.tablet .card { width: 30.3%; }
+.landscape .card { width: 22%; }
+.light .card, .light .group, .light .sheet { background-color: #e9e2f2; }
+.light .card-name, .light .sheet-title, .light .group-title { color: #242035; }

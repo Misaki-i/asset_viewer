@@ -19,3 +19,19 @@ Thumbs.db
 *.log
 .vscode/
 .idea/
+
+# Unity-generated state and local build products
+unity/**/Library/
+unity/**/Temp/
+unity/**/Obj/
+unity/**/Logs/
+unity/**/UserSettings/
+unity/**/Builds/
+unity/**/MemoryCaptures/
+unity/**/.vs/
+unity/**/*.csproj
+unity/**/*.sln
+unity/tools/*.zip
+unity/tools/*.unitypackage
+unity/tools/*-tree.json
+unity/tools/*-download.html

@@ -1,0 +1,10 @@
+const fs=require('fs'),path=require('path'),{spawnSync}=require('child_process');
+const root=path.resolve(__dirname,'../..'),project=path.join(root,'unity/AssetViewerUnity'),action=process.argv[2]||'configure';
+const candidates=[process.env.UNITY_EDITOR,'D:/Program Files/Unity/2022.3.62f3/Editor/Unity.exe','C:/Program Files/Unity/Hub/Editor/2022.3.62f3/Editor/Unity.exe','/Applications/Unity/Hub/Editor/2022.3.62f3/Unity.app/Contents/MacOS/Unity'];
+const unity=candidates.find(x=>x&&fs.existsSync(x));if(!unity)throw Error('Set UNITY_EDITOR to Unity 2022.3.62f3.');
+const methods={configure:'ProjectSetup.Configure',validate:'NativeValidation.Run',apk:'ProjectSetup.BuildAndroid',desktop:'ProjectSetup.BuildDesktop'};
+if(!methods[action])throw Error('Use configure, validate, apk or desktop.');
+const args=['-batchmode','-projectPath',project,'-executeMethod','AssetViewer.UnityApp.Editor.'+methods[action],'-logFile',path.join(root,'unity-'+action+'.log')];
+if(action!=='validate')args.push('-quit');if(action==='configure'||action==='apk')args.push('-nographics');
+const result=spawnSync(unity,args,{stdio:'inherit',windowsHide:true});if(result.error)throw result.error;
+console.log('Unity '+action+' exited '+result.status+'; see unity-'+action+'.log');process.exitCode=result.status||0;
