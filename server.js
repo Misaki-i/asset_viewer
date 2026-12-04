@@ -18,6 +18,7 @@ const {
   buildAllAssetsZip,
 } = require('./lib/unityfs/assembler');
 const {
+  GitHubRateLimitError,
   maskToken,
   parseRepoInput,
   scanGitHubRepo,
@@ -27,6 +28,19 @@ const {
   clearModelCache,
   isGitHubModelCached,
 } = require('./lib/github');
+
+function gitHubRateLimit(error) {
+  return error instanceof GitHubRateLimitError ? { error: error.message, retryAt: error.retryAt } : null;
+}
+
+function sendGitHubError(res, error, status, fallback) {
+  const limit = gitHubRateLimit(error);
+  if (limit) {
+    res.setHeader('Retry-After', String(Math.max(0, Math.ceil((limit.retryAt - Date.now()) / 1000))));
+    return res.status(429).json(limit);
+  }
+  return res.status(status).json({ error: error.message || fallback });
+}
 
 function createApp(options = {}) {
   const ROOT_DIR = options.rootDir || __dirname;
@@ -355,7 +369,7 @@ function createApp(options = {}) {
       return res.sendFile(filePath);
     } catch (err) {
       console.warn(`[gh-raw] ${relPath} failed: ${err.message}`);
-      return res.status(502).json({ error: err.message || 'GitHub 文件代理失败' });
+      return sendGitHubError(res, err, 502, 'GitHub 文件代理失败');
     }
   };
   app.get('/gh-raw/:repoId/*', handleGhRaw);
@@ -408,7 +422,7 @@ function createApp(options = {}) {
         for (const rel of references) if (!items.has(rel)) items.set(rel, { rel, name: rel.split('/').pop(), size: 0 });
         candidateItems = [...items.values()];
       } catch (error) {
-        return res.status(400).json({ error: error.message || '读取完整模型资源清单失败' });
+        return sendGitHubError(res, error, 400, '读取完整模型资源清单失败');
       }
     }
 
@@ -418,7 +432,8 @@ function createApp(options = {}) {
     let done = 0;
     let succeeded = 0;
     let cacheHits = 0;
-    let failedFiles = [];
+    const failedFiles = [];
+    let rateLimit = null;
     const total = candidateItems.length;
     const totalBytes = candidateItems.reduce((sum, it) => sum + (it.size || 0), 0);
     const fileLoadedMap = new Map();
@@ -449,7 +464,7 @@ function createApp(options = {}) {
     const queue = [...candidateItems];
     const concurrency = Math.min(4, Math.max(1, queue.length));
     const workers = Array.from({ length: concurrency }, async () => {
-      while (queue.length > 0) {
+      while (!rateLimit && queue.length > 0) {
         const item = queue.shift();
         let fileOk = false;
         let fileErr = '';
@@ -483,6 +498,7 @@ function createApp(options = {}) {
           fileTotalMap.set(item.rel, finalSize);
         } catch (err) {
           fileErr = err.message || '拉取失败';
+          rateLimit ??= gitHubRateLimit(err);
           console.warn(`[prefetch] ${item.rel} failed: ${fileErr}`);
           failedFiles.push(`${item.name}: ${fileErr}`);
         } finally {
@@ -515,6 +531,7 @@ function createApp(options = {}) {
       succeeded,
       cacheHits,
       failedFiles,
+      ...(rateLimit ? { rateLimit } : {}),
       overallLoaded: finalStats.overallLoaded,
       overallTotal: finalStats.overallTotal,
     });
@@ -549,13 +566,14 @@ function createApp(options = {}) {
     res.setHeader('Cache-Control', 'no-cache');
 
     let aborted = false;
-    req.on('close', () => {
+    res.on('close', () => {
       aborted = true;
     });
 
     const total = items.length;
     let done = 0;
     let cacheHits = 0;
+    let rateLimit = null;
     const writeEvent = (obj) => {
       if (!aborted && !res.writableEnded) {
         res.write(`${JSON.stringify(obj)}\n`);
@@ -570,15 +588,15 @@ function createApp(options = {}) {
     const queue = [...items];
     const concurrency = Math.min(6, Math.max(1, queue.length));
     const workers = Array.from({ length: concurrency }, async () => {
-      while (!aborted && queue.length > 0) {
+      while (!aborted && !rateLimit && queue.length > 0) {
         const item = queue.shift();
         try {
           const { fromCache } = await fetchGitHubFileCached(repoConfig, item.rel, GH_CACHE_DIR, false, {
             expectedSize: item.size,
           });
           if (fromCache) cacheHits += 1;
-        } catch {
-          // non-fatal background prefetch error
+        } catch (error) {
+          rateLimit ??= gitHubRateLimit(error);
         } finally {
           done += 1;
           writeEvent({ type: 'progress', done, total, cacheHits, file: item.name });
@@ -587,7 +605,7 @@ function createApp(options = {}) {
     });
 
     await Promise.all(workers);
-    writeEvent({ type: 'done', done, total, cacheHits, aborted });
+    writeEvent({ type: 'done', done, total, cacheHits, aborted, ...(rateLimit ? { rateLimit } : {}) });
     if (!res.writableEnded) res.end();
     return undefined;
   });
@@ -724,7 +742,7 @@ function createApp(options = {}) {
         models: listPublicModels(),
       });
     } catch (err) {
-      return res.status(400).json({ error: err.message || '连接或扫描 GitHub 仓库失败' });
+      return sendGitHubError(res, err, 400, '连接或扫描 GitHub 仓库失败');
     }
   });
 
@@ -733,10 +751,9 @@ function createApp(options = {}) {
       const entry = appState.githubRepos.find((r) => r.id === req.params.id);
       if (!entry) return res.status(404).json({ error: '未找到该 GitHub 仓库配置' });
 
-      if (req.body && typeof req.body.token === 'string' && req.body.token.trim()) {
-        entry.token = req.body.token.trim();
-      }
-      const scanResult = await scanGitHubRepo(entry);
+      const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+      const scanResult = await scanGitHubRepo({ ...entry, token: token || entry.token });
+      if (token) entry.token = token;
       entry.branch = scanResult.resolvedBranch;
       entry.isPrivate = scanResult.isPrivate;
       entry.lastScannedAt = new Date().toISOString();
@@ -753,7 +770,7 @@ function createApp(options = {}) {
         models: listPublicModels(),
       });
     } catch (err) {
-      return res.status(400).json({ error: err.message || '重新扫描 GitHub 仓库失败' });
+      return sendGitHubError(res, err, 400, '重新扫描 GitHub 仓库失败');
     }
   });
 

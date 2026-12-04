@@ -16,6 +16,7 @@ async function main() {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'assetviewer-full-download-'));
   const requested = [];
   let failedPath = null;
+  let rateLimitedPath = null;
   const files = {
     'models/hero/hero.model3.json': JSON.stringify({ FileReferences: { Moc: 'hero.moc3', Textures: ['textures/hero.png'], Expressions: [{ File: 'smile.exp3.json' }], Motions: { Idle: [{ File: 'motions/idle.motion3.json', Sound: '../shared/voice.wav' }] } } }),
     'models/hero/hero.moc3': 'moc', 'models/hero/textures/hero.png': 'texture',
@@ -27,6 +28,7 @@ async function main() {
   github.fetchGitHubFileCached = async (repo, relative, cache) => {
     requested.push(relative);
     assert.equal(repo.id, 'repo-one');
+    if (relative === rateLimitedPath) throw new github.GitHubRateLimitError(403, Date.now() + 60000);
     if (relative === failedPath) throw new Error('Simulated failed download');
     assert(relative in files, `Unexpected download: ${relative}`);
     const filePath = path.join(cache, repo.id, relative);
@@ -62,6 +64,92 @@ async function main() {
     failedPath = 'models/hero/motions/idle.motion3.json';
     done = await download('live', true);
     assert.equal(done.failedFiles.length, 1, 'Failures must be reported, not marked complete');
+    failedPath = null;
+    rateLimitedPath = 'models/hero/hero.moc3';
+    done = await download('live', true);
+    assert.match(done.rateLimit.error, /已限流/);
+    assert(done.rateLimit.retryAt > Date.now());
+    assert(done.done < done.total, 'Rate-limited workers must skip remaining resources');
+    assert(!requested.includes('models/shared/voice.wav'), 'Rate limit stops scheduling new files');
+    rateLimitedPath = live.relPath;
+    const limitedManifest = await fetch(`${started.url}/api/models/live/prefetch?all=1`, { method: 'POST' });
+    assert.equal(limitedManifest.status, 429);
+    assert(Number(limitedManifest.headers.get('retry-after')) > 0);
+    assert.match((await limitedManifest.json()).error, /已限流/);
+    rateLimitedPath = null;
+
+    const reply = (status, body, headers = {}) => ({
+      status, ok: status >= 200 && status < 300, headers, buffer: Buffer.from(JSON.stringify(body)), json: () => body,
+    });
+    const requests = [];
+    let respond;
+    delayedRequest = (url, options) => {
+      requests.push(url);
+      return respond(new URL(url), options);
+    };
+    const connect = (token) => fetch(`${started.url}/api/github/repos`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repo: 'owner/models', token }),
+    });
+    const resetSeconds = Math.ceil(Date.now() / 1000) + 3600;
+    respond = () => reply(403, { message: 'API rate limit exceeded' }, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(resetSeconds) });
+    const primary = await connect('');
+    assert.equal(primary.status, 429);
+    assert.equal((await primary.json()).retryAt, resetSeconds * 1000);
+    assert(Number(primary.headers.get('retry-after')) > 3500);
+    assert.equal((await connect('')).status, 429);
+    assert.equal(requests.length, 1, 'A retry during the anonymous cooldown does not reach GitHub');
+
+    respond = (url, options) => {
+      assert.equal(options.headers.Authorization, 'Bearer tree-token');
+      if (url.pathname.includes('/git/trees/')) return reply(403, { message: 'You have exceeded a secondary rate limit' }, { 'retry-after': '90' });
+      return reply(200, { default_branch: 'main', private: false });
+    };
+    const secondary = await connect('tree-token');
+    assert.equal(secondary.status, 429);
+    assert(Number(secondary.headers.get('retry-after')) >= 89, 'Tree scan reports a secondary limit independently of anonymous access');
+
+    respond = () => reply(403, { message: 'You have exceeded a secondary rate limit' }, { 'x-ratelimit-remaining': '23' });
+    const rescan = await fetch(`${started.url}/api/github/repos/repo-one/scan`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: 'new-token' }),
+    });
+    assert.equal(rescan.status, 429);
+    assert(Number(rescan.headers.get('retry-after')) >= 59, 'A secondary limit without retry headers waits at least a minute');
+    assert.equal((await (await fetch(`${started.url}/api/github/repos`)).json()).repos[0].hasToken, false, 'A failed rescan does not replace the saved token');
+
+    respond = () => reply(403, { message: 'Resource not accessible by personal access token' }, { 'x-ratelimit-remaining': '23' });
+    const denied = await connect('denied-token');
+    assert.equal(denied.status, 400);
+    assert.match((await denied.json()).error, /Contents 读取权限/);
+
+    const repo = { id: 'public-probe', owner: 'owner', repo: 'models', token: 'download-token', isPrivate: false };
+    const probeCache = path.join(temporary, 'probe-cache');
+    respond = (url, options) => {
+      assert.equal(url.hostname, 'raw.githubusercontent.com');
+      assert(!options.headers.Authorization, 'A public raw download does not send the PAT');
+      return reply(200, {});
+    };
+    await original(repo, 'cached.json', probeCache);
+    requests.length = 0;
+    respond = (url, options) => {
+      if (url.hostname === 'raw.githubusercontent.com') return reply(404, { message: 'Not found' });
+      assert.equal(options.headers.Authorization, 'Bearer download-token');
+      return reply(429, { message: 'Too many requests' }, { 'retry-after': '60' });
+    };
+    await assert.rejects(original(repo, 'missing.json', probeCache), github.GitHubRateLimitError);
+    assert.deepEqual(requests.map((url) => new URL(url).hostname), ['raw.githubusercontent.com', 'api.github.com']);
+    assert.equal((await original(repo, 'cached.json', probeCache)).fromCache, true);
+    assert.equal(requests.length, 2, 'Completed files are reused while limited');
+
+    requests.length = 0;
+    respond = (url) => {
+      if (url.hostname === 'github.com') return reply(429, {}, { 'retry-after': '60' });
+      assert.equal(url.hostname, 'raw.githubusercontent.com');
+      return { ok: true, status: 200, buffer: Buffer.from(`version https://git-lfs.github.com/spec/v1\noid sha256:${'a'.repeat(64)}\nsize 1\n`) };
+    };
+    await assert.rejects(original(repo, 'lfs.moc3', probeCache), github.GitHubRateLimitError);
+    assert.deepEqual(requests.map((url) => new URL(url).hostname), ['raw.githubusercontent.com', 'github.com'], 'An LFS limit does not send a fallback or retry');
+
     const imported = path.join(temporary, 'uploads', 'keep.model3.json');
     fs.mkdirSync(path.dirname(imported), { recursive: true });
     fs.writeFileSync(imported, '{"FileReferences":{"Moc":"keep.moc3"}}');
@@ -83,7 +171,7 @@ async function main() {
     release({ ok: true, buffer: Buffer.from('{}') });
     await assert.rejects(lateDownload, /缓存已清除/);
     assert(!fs.existsSync(path.join(raceCache, 'repo-one', 'late.json')), 'In-flight downloads must not recreate cleared caches');
-    console.log('Desktop full-download integration passed: all references, shared audio, atlas pages, lightweight default, failure reporting and path safety.');
+    console.log('Desktop full-download integration passed: model resources, caching, permission errors, GitHub cooldowns and batch interruption.');
   } finally {
     github.fetchGitHubFileCached = original;
     network.httpGet = originalHttpGet;

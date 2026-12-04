@@ -1324,6 +1324,7 @@
             } else if (ev.type === 'done') {
               state.motionPrefetchState = null;
               if (renderedBar) updateMotionPrefetchBanner();
+              if (ev.rateLimit) showToast(ev.rateLimit.error, 'error');
             }
           } catch {
             // ignore
@@ -1377,6 +1378,10 @@
       const res = await fetch(`/api/models/${encodeURIComponent(model.id)}/prefetch`, { method: 'POST' });
       if (!res.ok || !res.body) {
         result.ok = false;
+        if (res.status === 429) {
+          result.rateLimit = await res.json();
+          return result;
+        }
         result.failedFiles.push(`预拉取接口返回 HTTP ${res.status}`);
         return result;
       }
@@ -1442,7 +1447,8 @@
               result.total = ev.total || result.total;
               result.succeeded = typeof ev.succeeded === 'number' ? ev.succeeded : result.succeeded;
               result.failedFiles = Array.isArray(ev.failedFiles) ? ev.failedFiles : [];
-              result.ok = result.failedFiles.length === 0;
+              result.rateLimit = ev.rateLimit;
+              result.ok = !result.rateLimit && result.failedFiles.length === 0;
               if (result.ok) {
                 const totalB = Number(ev.overallTotal) || 0;
                 setLoading(true, '资源下载完成，正在初始化渲染...', {
@@ -1492,6 +1498,10 @@
       if (model.source === 'github') {
         const pf = await prefetchGitHubModel(model, seq);
         if (seq !== state.loadSeq) return;
+        if (pf.rateLimit) {
+          model.cached = false;
+          throw new Error(pf.rateLimit.error);
+        }
         if (pf && pf.failedFiles && pf.failedFiles.length > 0) {
           lastPrefetchError = pf.failedFiles[0];
           model.cached = false;
@@ -2729,7 +2739,7 @@
     const response = await fetch(`/api/models/${encodeURIComponent(model.id)}/prefetch?all=1`, { method: 'POST' });
     if (!response.ok) {
       const error = await response.json();
-      throw new Error(error.error || `HTTP ${response.status}`);
+      throw Object.assign(new Error(error.error || `HTTP ${response.status}`), { rateLimited: response.status === 429 });
     }
     if (window.NativeOffline) {
       const data = await response.json();
@@ -2757,6 +2767,7 @@
       buffer += decoder.decode(); consume(buffer);
     } finally { reader.releaseLock(); }
     if (!completed) throw new Error('下载连接已中断，请重试');
+    if (completed.rateLimit) throw Object.assign(new Error(completed.rateLimit.error), { rateLimited: true });
     if (completed.failedFiles?.length || completed.failed) throw new Error(completed.failedFiles?.join('; ') || '部分资源下载失败');
     model.cached = true;
   }
@@ -2844,7 +2855,7 @@
     renderGitHubRepos();
     try {
       for (const model of models) {
-        if (batch.stop) break;
+        if (batch.stop || batch.rateLimit) break;
         batch.currentId = model.id;
         $('gh-download-status').textContent = t('ghDownloadRunning').replace('{done}', batch.done + batch.failed.length).replace('{total}', models.length);
         $('gh-download-detail').textContent = model.name;
@@ -2853,7 +2864,10 @@
             $('gh-download-detail').textContent = `${model.name} · ${done}/${total} · ${file}`;
           });
           batch.done++;
-        } catch (error) { batch.failed.push(`${model.name}: ${error.message}`); }
+        } catch (error) {
+          batch.failed.push(`${model.name}: ${error.message}`);
+          if (error.rateLimited) batch.rateLimit = error.message;
+        }
         $('gh-download-meter').value = batch.done + batch.failed.length;
         renderModelLists();
       }
@@ -2867,7 +2881,7 @@
       $('gh-download-status').textContent = summary;
       $('gh-download-detail').textContent = [batch.stop ? t('ghDownloadStopped') : '', ...batch.failed].filter(Boolean).join('\n');
       $('btn-add-gh-repo').disabled = false;
-      showToast(summary, batch.failed.length ? 'error' : 'success');
+      showToast(batch.rateLimit || summary, batch.failed.length ? 'error' : 'success');
     }
   }
 
