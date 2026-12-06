@@ -1,6 +1,7 @@
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
+const { createHash } = require('node:crypto');
 const multer = require('multer');
 const AdmZip = require('adm-zip');
 const { scanDirectoryRoot, listModelFiles } = require('./lib/scanner');
@@ -28,6 +29,18 @@ const {
   clearModelCache,
   isGitHubModelCached,
 } = require('./lib/github');
+
+function configuredPort() {
+  return Number(process.env.PORT) || 3000;
+}
+
+function getWebConfig() {
+  return {
+    port: configuredPort(),
+    host: process.env.HOST || '127.0.0.1',
+    workspaceId: createHash('sha256').update(fs.realpathSync(__dirname)).digest('hex'),
+  };
+}
 
 function gitHubRateLimit(error) {
   return error instanceof GitHubRateLimitError ? { error: error.message, retryAt: error.retryAt } : null;
@@ -231,6 +244,15 @@ function createApp(options = {}) {
     });
   }
 
+  // Let the launcher confirm that the frontend belongs to this checkout.
+  if (options.workspaceId) {
+    app.get('/', (req, res, next) => {
+      if (req.get('X-AssetViewer-Check') === options.workspaceId) {
+        res.set('X-AssetViewer-Ready', options.workspaceId);
+      }
+      next();
+    });
+  }
   // Serve frontend (including public/vendor/*)
   app.use(express.static(PUBLIC_DIR));
 
@@ -1611,7 +1633,7 @@ function createApp(options = {}) {
 }
 
 function startServer(options = {}) {
-  const port = typeof options.port === 'number' ? options.port : (Number(process.env.PORT) || 3000);
+  const port = typeof options.port === 'number' ? options.port : configuredPort();
   const host = options.host || '127.0.0.1';
   const instance = createApp(options);
 
@@ -1631,10 +1653,7 @@ function startServer(options = {}) {
 }
 
 if (require.main === module) {
-  startServer({
-    port: Number(process.env.PORT) || 3000,
-    host: process.env.HOST || '127.0.0.1',
-  })
+  startServer(getWebConfig())
     .then(({ url, modelCount }) => {
       console.log(`AssetViewer server running at ${url}`);
       console.log(`Discovered ${modelCount} local model(s) in ./models`);
@@ -1645,4 +1664,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { createApp, startServer };
+module.exports = { createApp, getWebConfig, startServer };
