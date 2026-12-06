@@ -52,6 +52,7 @@
   let repoDownload = null;
   let repoDownloadPromptPending = false;
   let clearingAllCache = false;
+  let filePreview = null;
   function savePrefs() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
   }
@@ -2087,7 +2088,7 @@
       const files = data.files || [];
       $('files-count').textContent = String(files.length);
       container.innerHTML = '';
-      files.forEach((f) => {
+      files.forEach((f, index) => {
         const row = document.createElement('div');
         row.className = 'file-item';
         row.innerHTML = `
@@ -2095,7 +2096,7 @@
           <span class="file-path-text" title="${escapeHtml(f.relPath)}">${escapeHtml(f.relPath)}</span>
           <span class="file-size-text">${formatBytes(f.size)}</span>
         `;
-        row.addEventListener('click', () => openFilePreview(f));
+        row.addEventListener('click', () => openPreviewList(files, index, openFilePreview));
         container.appendChild(row);
       });
     } catch (err) {
@@ -2103,19 +2104,50 @@
     }
   }
 
-  async function openFilePreview(file) {
-    const modal = $('file-preview-modal');
+  function openPreviewList(items, index, render) {
+    filePreview?.request.abort();
+    filePreview = { items, index, render };
+    showPreviewItem(index);
+    $('file-preview-modal').hidden = false;
+    $('btn-close-file-preview').focus({ preventScroll: true });
+  }
+
+  function showPreviewItem(index) {
+    if (!filePreview || index < 0 || index >= filePreview.items.length) return;
+    filePreview.request?.abort();
+    filePreview.request = new AbortController();
+    filePreview.index = index;
+
+    const previous = $('btn-prev-file-preview');
+    const next = $('btn-next-file-preview');
+    const focused = document.activeElement;
+    previous.disabled = index === 0;
+    next.disabled = index === filePreview.items.length - 1;
+    if (focused === previous && previous.disabled) (next.disabled ? $('btn-close-file-preview') : next).focus();
+    if (focused === next && next.disabled) (previous.disabled ? $('btn-close-file-preview') : previous).focus();
+
+    void filePreview.render(filePreview.items[index], filePreview.request.signal);
+    $('file-preview-body').scrollTop = 0;
+  }
+
+  function closeFilePreview() {
+    filePreview?.request.abort();
+    filePreview = null;
+    $('file-preview-modal').hidden = true;
+  }
+
+  async function openFilePreview(file, signal) {
     const body = $('file-preview-body');
     $('file-preview-title').textContent = file.relPath;
     body.innerHTML = '<div class="empty-mini">加载中...</div>';
-    modal.hidden = false;
 
     if (file.kind === 'image') {
       body.innerHTML = `<img src="${file.url}" alt="${escapeHtml(file.name)}" />`;
     } else if (file.kind === 'json' || file.kind === 'text') {
       try {
-        const res = await fetch(file.url);
+        const res = await fetch(file.url, { signal });
         const txt = await res.text();
+        if (signal.aborted) return;
         let pretty = txt;
         if (file.kind === 'json') {
           try {
@@ -2127,6 +2159,7 @@
         body.innerHTML = '';
         body.appendChild(pre);
       } catch (err) {
+        if (signal.aborted) return;
         body.innerHTML = `<div class="empty-mini">读取失败: ${escapeHtml(err.message)}</div>`;
       }
     } else {
@@ -2342,12 +2375,10 @@
     }
   }
 
-  async function openUnityAssetPreview(asset) {
-    const modal = $('file-preview-modal');
+  async function openUnityAssetPreview(asset, signal) {
     const body = $('file-preview-body');
     $('file-preview-title').textContent = `${asset.className} · ${asset.name}`;
     body.innerHTML = '<div class="empty-mini">加载资产预览...</div>';
-    modal.hidden = false;
 
     const dlUrl = `/api/unityfs/asset/${encodeURIComponent(asset.id)}/download`;
     const previewUrl = `/api/unityfs/asset/${encodeURIComponent(asset.id)}/preview`;
@@ -2361,24 +2392,29 @@
 
     if (asset.className === 'Texture2D') {
       try {
-        const res = await fetch(previewUrl);
+        const res = await fetch(previewUrl, { signal });
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
+          if (signal.aborted) return;
           body.innerHTML = `${barHtml}<div class="empty-mini">${escapeHtml(err.error || '无法解码该贴图格式')}</div>`;
           return;
         }
         const blob = await res.blob();
+        if (signal.aborted) return;
         const objUrl = URL.createObjectURL(blob);
+        signal.addEventListener('abort', () => URL.revokeObjectURL(objUrl), { once: true });
         body.innerHTML = `${barHtml}<img src="${objUrl}" alt="${escapeHtml(asset.name)}" />`;
       } catch (err) {
+        if (signal.aborted) return;
         body.innerHTML = `${barHtml}<div class="empty-mini">${escapeHtml(err.message)}</div>`;
       }
       return;
     }
 
     try {
-      const res = await fetch(previewUrl);
+      const res = await fetch(previewUrl, { signal });
       const data = await res.json();
+      if (signal.aborted) return;
       if (data.kind === 'json' || data.kind === 'text') {
         let text = data.text || '';
         if (data.kind === 'json') {
@@ -2400,6 +2436,7 @@
         body.appendChild(pre);
       }
     } catch (err) {
+      if (signal.aborted) return;
       body.innerHTML = `${barHtml}<div class="empty-mini">读取失败: ${escapeHtml(err.message)}</div>`;
     }
   }
@@ -2503,7 +2540,8 @@
     if (filtered.length === 0) {
       catBox.innerHTML = `<div class="empty-mini">${u.assets.length === 0 ? '尚未加载任何 UnityFS 资产' : '没有匹配的资产'}</div>`;
     } else {
-      filtered.slice(0, 200).forEach((a) => {
+      const visible = filtered.slice(0, 200);
+      visible.forEach((a, index) => {
         const row = document.createElement('div');
         row.className = 'file-item';
         const pillText = a.className === 'Texture2D' ? 'TEX' : a.className === 'TextAsset' ? (a.subType === 'live2d-moc3' ? 'MOC3' : 'TXT') : a.className.slice(0, 4).toUpperCase();
@@ -2513,7 +2551,7 @@
           <span class="file-path-text" title="${escapeHtml(a.containerPath || a.name)}">${escapeHtml(a.name)}</span>
           <span class="file-size-text">${escapeHtml(extra)}</span>
         `;
-        row.addEventListener('click', () => openUnityAssetPreview(a));
+        row.addEventListener('click', () => openPreviewList(visible, index, openUnityAssetPreview));
         catBox.appendChild(row);
       });
     }
@@ -3831,10 +3869,11 @@
       }
     });
 
-    // File Preview Modal close
-    $('btn-close-file-preview').addEventListener('click', () => { $('file-preview-modal').hidden = true; });
+    $('btn-prev-file-preview').addEventListener('click', () => showPreviewItem(filePreview.index - 1));
+    $('btn-next-file-preview').addEventListener('click', () => showPreviewItem(filePreview.index + 1));
+    $('btn-close-file-preview').addEventListener('click', closeFilePreview);
     $('file-preview-modal').addEventListener('click', (e) => {
-      if (e.target === $('file-preview-modal')) $('file-preview-modal').hidden = true;
+      if (e.target === $('file-preview-modal')) closeFilePreview();
     });
 
     // Keyboard shortcuts
@@ -3846,7 +3885,7 @@
           return;
         }
         $('settings-modal').hidden = true;
-        $('file-preview-modal').hidden = true;
+        closeFilePreview();
         document.body.classList.remove('web-fullscreen');
         return;
       }

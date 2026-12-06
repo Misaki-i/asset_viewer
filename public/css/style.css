@@ -2620,8 +2620,35 @@ body.web-fullscreen .stage-card {
 }
 
 /* File Preview Modal */
+#file-preview-modal {
+  align-items: flex-start;
+  padding-top: clamp(20px, 7vh, 64px);
+}
+
 .file-preview-card {
   max-width: 780px;
+}
+
+.file-preview-card .modal-header {
+  gap: 12px;
+}
+
+.file-preview-card h3 {
+  overflow-wrap: anywhere;
+}
+
+.file-preview-controls {
+  display: flex;
+  align-self: flex-start;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.file-preview-arrow:disabled {
+  opacity: 0.45;
+  cursor: default;
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
 }
 
 .file-preview-body {
