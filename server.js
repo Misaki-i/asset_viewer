@@ -1,16 +1,17 @@
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const multer = require('multer');
 const AdmZip = require('adm-zip');
-const { scanDirectoryRoot, listModelFiles } = require('./lib/scanner');
+const { scanDirectoryRoot, listModelFiles, encodeAssetPath } = require('./lib/scanner');
 const { cleanLive2DMotionNames } = require('./lib/live2d-motion-names');
 const { collectModelReferences } = require('./lib/github-model-references');
 const { validateRemoteUrl, scanRemoteUrl } = require('./lib/remote');
 const { httpGet, detectSystemProxyUrl } = require('./lib/net');
 const { parseUnityFS } = require('./lib/unityfs/parser');
 const { BundleBatchExport } = require('./lib/unityfs/batch-export');
+const { createFavoritesBackup, readFavoritesBackup, isThumbnail, isModelFilePath, maxArchiveBytes, maxThumbnailBytes } = require('./lib/favorites-backup');
 const {
   detectModelsFromAssets,
   buildModelFiles,
@@ -140,21 +141,34 @@ function createApp(options = {}) {
     return String(id || '').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64);
   }
 
-  function findThumbUrl(modelId) {
+  function findThumbFile(modelId) {
     const sid = safeThumbId(modelId);
     if (!sid) return null;
     for (const ext of ['webp', 'png', 'jpg']) {
-      const p = path.join(THUMBS_DIR, `${sid}.${ext}`);
-      if (fs.existsSync(p)) {
-        try {
-          const mtime = Math.floor(fs.statSync(p).mtimeMs);
-          return `/thumbnails/${encodeURIComponent(`${sid}.${ext}`)}?v=${mtime}`;
-        } catch {
-          return `/thumbnails/${encodeURIComponent(`${sid}.${ext}`)}`;
-        }
-      }
+      const filename = `${sid}.${ext}`;
+      const filePath = path.join(THUMBS_DIR, filename);
+      const stat = fs.statSync(filePath, { throwIfNoEntry: false });
+      if (stat?.isFile()) return { filename, filePath, ext, stat };
     }
     return null;
+  }
+
+  function findThumbUrl(modelId) {
+    const thumb = findThumbFile(modelId);
+    return thumb ? `/thumbnails/${encodeURIComponent(thumb.filename)}?v=${Math.floor(thumb.stat.mtimeMs)}` : null;
+  }
+
+  function writeModelThumbnail(sid, ext, data) {
+    const temporary = path.join(THUMBS_DIR, `.${randomUUID()}.tmp`);
+    try {
+      fs.writeFileSync(temporary, data);
+      fs.renameSync(temporary, path.join(THUMBS_DIR, `${sid}.${ext}`));
+    } finally {
+      fs.rmSync(temporary, { force: true });
+    }
+    for (const oldExt of ['webp', 'png', 'jpg']) {
+      if (oldExt !== ext) fs.rmSync(path.join(THUMBS_DIR, `${sid}.${oldExt}`), { force: true });
+    }
   }
 
   function listPublicModels() {
@@ -295,16 +309,10 @@ function createApp(options = {}) {
       }
       const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
       const buf = Buffer.from(match[2], 'base64');
-      if (buf.length === 0 || buf.length > 512 * 1024) {
+      if (buf.length === 0 || buf.length > maxThumbnailBytes) {
         return res.status(400).json({ error: '缩略图体积超出限制' });
       }
-      // Remove any previous extension variant
-      for (const oldExt of ['webp', 'png', 'jpg']) {
-        const oldPath = path.join(THUMBS_DIR, `${sid}.${oldExt}`);
-        if (fs.existsSync(oldPath)) fs.rmSync(oldPath, { force: true });
-      }
-      const dest = path.join(THUMBS_DIR, `${sid}.${ext}`);
-      fs.writeFileSync(dest, buf);
+      writeModelThumbnail(sid, ext, buf);
       return res.json({ ok: true, thumbUrl: findThumbUrl(req.params.id) });
     } catch (err) {
       return res.status(500).json({ error: err.message || '保存缩略图失败' });
@@ -1319,6 +1327,238 @@ function createApp(options = {}) {
       res.json({ ok: true, models: discovered });
     } catch (err) {
       res.status(400).json({ error: err.message || '远程扫描失败' });
+    }
+  });
+
+  function favoriteCatalog() {
+    const hidden = new Set(appState.hiddenModels);
+    const repos = new Map(appState.githubRepos.map((repo) => [repo.id, repo]));
+    const hash = (parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+    return modelCache.flatMap((model) => {
+      if (hidden.has(model.id) || !model.relPath || !safeThumbId(model.id)) return [];
+      const encodedEntry = model.relPath.split('/').map(encodeURIComponent).join('/');
+      const urlPrefix = model.entryUrl?.endsWith(encodedEntry) ? model.entryUrl.slice(0, -encodedEntry.length) : '';
+      const atlas = urlPrefix && model.atlasUrl?.startsWith(urlPrefix) ? model.atlasUrl.slice(urlPrefix.length) : '';
+      const root = rootMap.get(model.rootKey);
+      if (root) {
+        const absolutePath = path.resolve(root.dir, model.relPath);
+        const stripUploadFolder = (relative) => model.source === 'upload' ?
+          relative.replace(/^[^/]*_[A-Za-z0-9]{6}\//, '') : relative;
+        return [{
+          model,
+          root,
+          atlasPath: atlas ? decodeURIComponent(atlas) : undefined,
+          key: hash(['local', absolutePath, atlas ? path.resolve(root.dir, decodeURIComponent(atlas)) : '']),
+          portableKey: hash(['local', model.engine, model.name, stripUploadFolder(model.relPath), stripUploadFolder(atlas)]),
+          absolutePath,
+        }];
+      }
+      const repo = repos.get(model.githubRepoId);
+      if (!repo) return [];
+      const provider = repo.provider || 'github';
+      const repository = provider === 'codeup' ? repo.cloneUrl || [repo.apiEndpoint, repo.organizationId, repo.repositoryId] : [repo.owner, repo.repo];
+      const ref = model.revision || repo.revision || repo.branch || 'HEAD';
+      const key = hash([provider, repository, repo.branch, model.relPath, atlas]);
+      if (provider === 'codeup') {
+        return [{ model, repo, key, atlasPath: atlas ? decodeURIComponent(atlas) : undefined, absolutePath: repo.cloneUrl ? `${repo.cloneUrl}#${ref}:${model.relPath}` : null }];
+      }
+      const host = provider === 'gitee' ? 'gitee.com' : 'github.com';
+      const repoPath = [repo.owner, repo.repo].map(encodeURIComponent).join('/');
+      return [{ model, repo, key, atlasPath: atlas ? decodeURIComponent(atlas) : undefined, absolutePath: `https://${host}/${repoPath}/blob/${encodeURIComponent(ref)}/${encodedEntry}` }];
+    });
+  }
+
+  function favoriteModelReferences(model, atlasPath, files) {
+    return collectModelReferences(
+      { ...model, relAtlasPath: atlasPath },
+      model.engine === 'live2d'
+        ? { settings: JSON.parse(files.get(model.relPath).toString('utf8').replace(/^\uFEFF/, '')) }
+        : { atlasText: files.get(atlasPath).toString('utf8') }
+    );
+  }
+
+  async function collectFavoriteAssets({ model, root, repo, atlasPath }, consumeBytes) {
+    const rootPath = root ? fs.realpathSync(root.dir) : null;
+    const files = new Map();
+    const foldedNames = new Set();
+    async function load(relative) {
+      if (files.has(relative)) return;
+      if (!isModelFilePath(relative) || foldedNames.has(relative.toLowerCase())) throw new Error(`模型资源路径无效或重复：${relative}`);
+      let filePath;
+      if (rootPath) {
+        filePath = fs.realpathSync(path.resolve(rootPath, relative));
+        const withinRoot = path.relative(rootPath, filePath);
+        if (!isModelFilePath(withinRoot.split(path.sep).join('/'))) throw new Error(`模型资源位于资源库目录之外：${relative}`);
+      } else {
+        ({ filePath } = await fetchGitHubFileCached(repo, relative, GH_CACHE_DIR));
+      }
+      const stat = fs.statSync(filePath);
+      if (!stat.isFile()) throw new Error(`模型资源不是文件：${relative}`);
+      consumeBytes(stat.size);
+      files.set(relative, fs.readFileSync(filePath));
+      foldedNames.add(relative.toLowerCase());
+    }
+    await load(model.relPath);
+    if (model.engine === 'spine') await load(atlasPath);
+    for (const relative of favoriteModelReferences(model, atlasPath, files)) await load(relative);
+
+    return { entryPath: model.relPath, atlasPath, files };
+  }
+
+  function importFavoriteAssets(entries) {
+    const packaged = entries.filter((entry) => entry.files);
+    if (!packaged.length) return new Map();
+    const uploadRoot = path.resolve(UPLOADS_DIR);
+    const staging = fs.mkdtempSync(path.join(uploadRoot, '.favorites-import-'));
+    const pending = new Set();
+    const restoredPaths = new Map();
+    try {
+      for (const { key, entryPath, atlasPath, files } of packaged) {
+        const digest = createHash('sha256').update(JSON.stringify([entryPath, atlasPath]));
+        for (const filename of [...files.keys()].sort()) {
+          digest.update(JSON.stringify([filename, files.get(filename).length])).update(files.get(filename));
+        }
+        const directory = `favorites-${digest.digest('hex').slice(0, 32)}`;
+        const destination = path.join(uploadRoot, directory);
+        if (!fs.existsSync(destination) && !pending.has(directory)) {
+          const prepared = path.join(staging, directory);
+          for (const [name, data] of files) {
+            const filename = path.join(prepared, name);
+            fs.mkdirSync(path.dirname(filename), { recursive: true });
+            fs.writeFileSync(filename, data, { flag: 'wx' });
+          }
+          const candidates = scanDirectoryRoot('uploads', prepared, '已导入模型', 31);
+          const model = candidates.find((candidate) => candidate.relPath === entryPath &&
+            (!atlasPath || candidate.atlasUrl === encodeAssetPath('uploads', atlasPath)));
+          if (!model) throw new Error(`备份中没有可识别的模型入口：${entryPath}`);
+          const missing = favoriteModelReferences(model, atlasPath, files).find((relative) => !files.has(relative));
+          if (missing) throw new Error(`模型缺少资源：${missing}`);
+          pending.add(directory);
+        }
+        restoredPaths.set(key, {
+          entryPath: `${directory}/${entryPath}`,
+          atlasUrl: atlasPath ? encodeAssetPath('uploads', `${directory}/${atlasPath}`) : undefined,
+        });
+      }
+      for (const directory of pending) {
+        fs.renameSync(path.join(staging, directory), path.join(uploadRoot, directory));
+      }
+      if (pending.size) rescanAllModels();
+      return restoredPaths;
+    } finally {
+      if (path.dirname(staging) === uploadRoot) fs.rmSync(staging, { recursive: true, force: true });
+    }
+  }
+
+  app.get('/api/favorites/paths', (req, res) => {
+    const favorites = new Set(appState.favorites);
+    const paths = favoriteCatalog().filter(({ model, absolutePath }) => favorites.has(model.id) && absolutePath)
+      .map(({ model, absolutePath }) => ({ id: model.id, path: absolutePath }));
+    res.set('Cache-Control', 'no-store').json({ paths });
+  });
+
+  app.get('/api/favorites/export', async (req, res) => {
+    const format = req.query.format;
+    if (format !== 'filenames' && format !== 'paths') return res.status(400).json({ error: '无效的收藏导出格式' });
+    const favorites = new Set(appState.favorites);
+    const catalog = favoriteCatalog();
+    const portableCounts = new Map();
+    const entries = new Map();
+    for (const { key, portableKey } of catalog) {
+      if (!portableKey) continue;
+      if (!portableCounts.has(portableKey)) portableCounts.set(portableKey, new Set());
+      portableCounts.get(portableKey).add(key);
+    }
+    try {
+      let totalBytes = 0;
+      const consumeBytes = (size) => {
+        totalBytes += size;
+        if (totalBytes > maxArchiveBytes) throw new Error('收藏备份内容超过 256 MB');
+      };
+      for (const item of catalog) {
+        const { model, key, portableKey } = item;
+        if (!favorites.has(model.id)) continue;
+        const existing = entries.get(key);
+        if (existing?.thumbnail) continue;
+        const thumb = findThumbFile(model.id);
+        let thumbnail;
+        if (thumb && thumb.stat.size <= maxThumbnailBytes) {
+          const data = fs.readFileSync(thumb.filePath);
+          if (isThumbnail(data, thumb.ext)) {
+            consumeBytes(data.length);
+            thumbnail = { data, ext: thumb.ext };
+          }
+        }
+        let assets;
+        try {
+          assets = existing || await collectFavoriteAssets(item, consumeBytes);
+        } catch (error) {
+          throw new Error(`${model.name}：${error.message}`);
+        }
+        entries.set(key, { ...assets, key, portableKey: portableCounts.get(portableKey)?.size === 1 ? portableKey : undefined, thumbnail });
+      }
+      if (entries.size === 0) return res.status(404).json({ error: 'exportFavoritesEmpty' });
+      const { archive, thumbnailCount } = createFavoritesBackup([...entries.values()], format);
+      res.set({ 'Cache-Control': 'no-store', 'X-Favorites-Count': entries.size, 'X-Favorites-Thumbnails': thumbnailCount });
+      return res.attachment(`AssetViewer-favorites-${format}.zip`).send(archive);
+    } catch (error) {
+      return res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post('/api/favorites/import', express.raw({ type: 'application/zip', limit: maxArchiveBytes }), (req, res) => {
+    let entries;
+    let restoredPaths;
+    try {
+      entries = readFavoritesBackup(req.body);
+      restoredPaths = importFavoriteAssets(entries);
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
+    const exact = new Map();
+    const portable = new Map();
+    for (const item of favoriteCatalog()) {
+      exact.set(item.key, item.model);
+      if (!item.portableKey) continue;
+      if (!portable.has(item.portableKey)) portable.set(item.portableKey, new Map());
+      portable.get(item.portableKey).set(item.key, item.model);
+    }
+    const favorites = new Set(appState.favorites);
+    const restored = new Set();
+    let thumbnailCount = 0;
+    let unmatched = 0;
+    try {
+      const ordered = [...entries.filter(({ key }) => exact.has(key)), ...entries.filter(({ key }) => !exact.has(key))];
+      for (const { key, portableKey, thumbnail } of ordered) {
+        const candidates = portable.get(portableKey);
+        const restoredPath = restoredPaths.get(key);
+        const model = restoredPath
+          ? modelCache.find((item) => item.rootKey === 'uploads' && item.relPath === restoredPath.entryPath &&
+            (!restoredPath.atlasUrl || item.atlasUrl === restoredPath.atlasUrl))
+          : exact.get(key) || (candidates?.size === 1 ? candidates.values().next().value : null);
+        if (!model || restored.has(model.id)) {
+          unmatched++;
+          continue;
+        }
+        if (thumbnail) {
+          writeModelThumbnail(safeThumbId(model.id), thumbnail.ext, thumbnail.data);
+          thumbnailCount++;
+        }
+        favorites.add(model.id);
+        restored.add(model.id);
+      }
+      if (restored.size) {
+        const nextState = {
+          ...appState,
+          favorites: [...favorites],
+          hiddenModels: appState.hiddenModels.filter((id) => !restored.has(id)),
+        };
+        saveState(nextState);
+        appState = nextState;
+      }
+      return res.json({ restored: restored.size, thumbnailCount, unmatched, favorites: appState.favorites, models: listPublicModels() });
+    } catch (error) {
+      return res.status(500).json({ error: error.message });
     }
   });
 

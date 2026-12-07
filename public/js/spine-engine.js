@@ -193,14 +193,11 @@ class SpineEngine {
       atlas.findRegion = (name) => findRegion(name) ?? findRegion(name.trim());
     }
     const atlasLoader = new spineLib.AtlasAttachmentLoader(atlas);
-    let skeletonData;
-    if (isBinary) {
-      const binary = new spineLib.SkeletonBinary(atlasLoader);
-      skeletonData = binary.readSkeletonData(getAsset(entryUrl));
-    } else {
-      const json = new spineLib.SkeletonJson(atlasLoader);
-      skeletonData = json.readSkeletonData(getAsset(entryUrl));
-    }
+    const parser = isBinary ? new spineLib.SkeletonBinary(atlasLoader) : new spineLib.SkeletonJson(atlasLoader);
+    const skeletonAsset = getAsset(entryUrl);
+    const skeletonData = detectedMinor === '3.8'
+      ? parser.readSkeletonData(skeletonAsset, true)
+      : parser.readSkeletonData(skeletonAsset);
 
     const skeleton = new spineLib.Skeleton(skeletonData);
     skeleton.setToSetupPose();

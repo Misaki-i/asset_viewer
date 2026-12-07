@@ -927,7 +927,7 @@ body.web-fullscreen .stage-card {
   display: flex;
   align-items: center;
   gap: 5px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 
 .segmented-control {
@@ -1221,6 +1221,52 @@ body.web-fullscreen .stage-card {
   min-height: 0;
   overflow-y: auto;
   padding-right: 2px;
+}
+
+#library-list.is-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 8px;
+}
+
+.is-grid > .model-row-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px;
+}
+
+.is-grid .model-row-thumb {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 8px;
+}
+
+.is-grid .model-row-info {
+  padding: 1px 3px 3px;
+  text-align: center;
+}
+
+.is-grid .model-row-meta {
+  display: none;
+}
+
+.is-grid .model-row-card > :is(.row-delete-btn, .row-clear-cache-btn) {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  background: var(--surface);
+}
+
+.is-grid .model-row-card > :is(.row-delete-btn, .row-clear-cache-btn):focus-visible {
+  opacity: 1;
+}
+
+.is-grid > :is(.empty-mini, .btn) {
+  grid-column: 1 / -1;
 }
 
 .search-box {
@@ -1772,17 +1818,18 @@ body.web-fullscreen .stage-card {
 
 /* Top Floating Toolbar Card */
 .topbar-card {
-  height: 58px;
+  min-height: 58px;
   flex-shrink: 0;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-card);
-  padding: 0 14px;
+  padding: 7px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 6px 12px;
 }
 
 .topbar-left,
@@ -1791,6 +1838,11 @@ body.web-fullscreen .stage-card {
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+.topbar-right {
+  margin-left: auto;
+  flex-wrap: wrap;
 }
 
 .status-pill {
@@ -1815,6 +1867,27 @@ body.web-fullscreen .stage-card {
   border-radius: 50%;
   background: var(--success);
   flex-shrink: 0;
+}
+
+#stage-model-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stage-model-navigation {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.stage-model-navigation .tool-btn {
+  width: 30px;
+  height: 30px;
+}
+
+.stage-model-navigation .tool-btn:disabled {
+  opacity: 0.45;
+  pointer-events: none;
 }
 
 .metric-chip {
@@ -2768,6 +2841,32 @@ body.web-fullscreen .stage-card {
   z-index: 160;
 }
 
+#favorites-export-dialog,
+#favorites-import-dialog {
+  width: min(440px, 92vw);
+  max-width: none;
+  padding: 0;
+  border: 0;
+  border-radius: 20px;
+  background: transparent;
+  color: var(--text);
+}
+
+#favorites-export-dialog::backdrop,
+#favorites-import-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(4px);
+}
+
+.favorites-backup-format {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
 .confirm-modal-card {
   width: min(420px, 92vw);
 }
@@ -2814,6 +2913,11 @@ body.web-fullscreen .stage-card {
   justify-content: flex-end;
   gap: 8px;
   padding: 12px 20px 18px;
+}
+
+#favorites-export-dialog .confirm-modal-footer,
+#favorites-import-dialog .confirm-modal-footer {
+  flex-wrap: wrap;
 }
 
 .btn-danger {

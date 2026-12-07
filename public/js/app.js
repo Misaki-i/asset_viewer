@@ -20,7 +20,7 @@
     spinePmaByModel: {},
     maxZoomPct: 1000,
     zoomSpeed: 4,
-    libraryView: 'flat', // 'flat' | 'tree'
+    libraryView: 'flat', // 'flat' | 'tree' | 'grid'
   };
 
   function loadPrefs() {
@@ -137,7 +137,11 @@
   }
 
   function setLoading(visible, text, progress = null) {
-    $('stage-loading').hidden = !visible;
+    const loading = $('stage-loading');
+    if (loading.hidden === visible) {
+      loading.hidden = !visible;
+      syncStageModelNavigation();
+    }
     if (text) $('stage-loading-text').textContent = text;
     const wrap = $('stage-progress-wrap');
     if (!wrap) return;
@@ -215,6 +219,10 @@
     document.querySelectorAll('[data-i18n-aria]').forEach((el) => {
       el.setAttribute('aria-label', t(el.dataset.i18nAria));
     });
+    for (const id of ['btn-prev-stage-model', 'btn-next-stage-model']) {
+      const button = $(id);
+      button.title = button.getAttribute('aria-label');
+    }
     renderBundleBatch();
     updateModeHeader();
     renderInspectorUI();
@@ -502,6 +510,7 @@
     const title = document.createElement('div');
     title.className = 'model-row-title';
     title.textContent = model.name;
+    title.title = model.name;
 
     const meta = document.createElement('div');
     meta.className = 'model-row-meta';
@@ -719,6 +728,7 @@
         for (const m of node.models) {
           const item = document.createElement('div');
           item.className = `folder-model-row${state.activeModel && state.activeModel.id === m.id ? ' active' : ''}`;
+          item.dataset.id = m.id;
           const leafName = m.relDir ? m.relDir.split('/').filter(Boolean).pop() : m.name;
           const labelText = (m.name && !m.name.includes(' / ')) ? m.name : leafName;
           const thumbMarkup = m.thumbUrl
@@ -764,11 +774,30 @@
         }
         childrenBox.hidden = !nowOpen;
         row.querySelector('.folder-chevron').textContent = nowOpen ? '▾' : '▸';
+        syncStageModelNavigation();
       });
 
       group.appendChild(childrenBox);
       container.appendChild(group);
     }
+  }
+
+  function getStageModelNeighbors() {
+    const currentId = $('stage-model-label').dataset.modelId;
+    const rows = Array.from($('library-list').querySelectorAll(
+      '.model-row-card, .folder-model-row:not(.folder-children[hidden] *)'
+    ));
+    const index = rows.findIndex((row) => row.dataset.id === currentId);
+    return index === -1 ? [] : [rows[index - 1], rows[index + 1]];
+  }
+
+  function syncStageModelNavigation() {
+    const navigation = $('stage-model-navigation');
+    navigation.hidden = $('stage-status-pill').hidden;
+    const busy = navigation.hidden || !$('stage-loading').hidden || state.batchThumbRunning;
+    const [previous, next] = busy ? [] : getStageModelNeighbors();
+    $('btn-prev-stage-model').disabled = !previous;
+    $('btn-next-stage-model').disabled = !next;
   }
 
   function renderModelLists() {
@@ -779,11 +808,16 @@
     const cachedCount = all.filter((m) => m.cached).length;
     const cachedBadge = $('cached-filter-count');
     if (cachedBadge) cachedBadge.textContent = String(cachedCount);
+    const showFavoriteBackup = !window.NativeOffline && state.libraryFilter === 'favorite';
+    $('btn-export-favorites').hidden = !showFavoriteBackup;
+    $('btn-import-favorites').hidden = !showFavoriteBackup;
 
     // Sync view mode switcher UI
     const isTree = prefs.libraryView === 'tree';
     document.querySelectorAll('#library-view-switch .seg-btn').forEach((b) => {
-      b.classList.toggle('active', b.dataset.view === prefs.libraryView);
+      const selected = b.dataset.view === prefs.libraryView;
+      b.classList.toggle('active', selected);
+      b.setAttribute('aria-pressed', String(selected));
     });
     const treeActions = $('library-tree-actions');
     if (treeActions) treeActions.hidden = !isTree;
@@ -797,9 +831,14 @@
       all.slice(0, 12).forEach((m) => viewerList.appendChild(renderModelRow(m, true)));
     }
 
-    // Full Library list
+    renderLibraryList(all, isTree);
+    syncStageModelNavigation();
+  }
+
+  function renderLibraryList(all, isTree) {
     const libList = $('library-list');
     libList.classList.toggle('is-tree', isTree);
+    libList.classList.toggle('is-grid', !window.NativeOffline && prefs.libraryView === 'grid');
     libList.innerHTML = '';
     const q = state.librarySearch.trim().toLowerCase();
     const filtered = all.filter((m) => {
@@ -1360,6 +1399,7 @@
     $('stage-empty').hidden = false;
     $('stage-toolbar').hidden = true;
     $('stage-status-pill').hidden = true;
+    syncStageModelNavigation();
     $('inspector-dock').hidden = true;
     $('quick-panel').hidden = true;
     syncAndroidStageUI();
@@ -1563,6 +1603,7 @@
       $('stage-toolbar').hidden = false;
       $('stage-status-pill').hidden = false;
       $('stage-model-label').textContent = `${model.name} · ${model.format}`;
+      $('stage-model-label').dataset.modelId = model.id;
 
       // Update active model card
       $('active-model-tag').textContent = (model.format || model.engine).toUpperCase();
@@ -3255,6 +3296,7 @@
     }
 
     state.batchThumbRunning = true;
+    syncStageModelNavigation();
     state.batchThumbAbort = false;
     let okCount = 0;
 
@@ -3291,6 +3333,7 @@
       );
     } finally {
       state.batchThumbRunning = false;
+      syncStageModelNavigation();
       state.batchThumbAbort = false;
       if (window.NativeOffline) {
         document.body.classList.remove('android-batch-thumbs');
@@ -3332,7 +3375,143 @@
     showToast('已导出 PNG 截图', 'success');
   }
 
-  // Favorite Toggle
+  const favoritesThumbnailPath = /^thumbnails\/[1-9]\d*\.(webp|png|jpg)$/;
+  const favoritesModelPath = /^models\/[1-9]\d*\/.+/;
+
+  async function writeFavoritesFolder(parent, archive) {
+    const zip = await window.JSZip.loadAsync(archive);
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
+    const folder = await parent.getDirectoryHandle(`AssetViewer-favorites-${stamp}-${crypto.randomUUID().slice(0, 8)}`, { create: true });
+    const write = async (directory, name, entry) => {
+      const data = await entry.async('uint8array');
+      const file = await directory.getFileHandle(name, { create: true });
+      const stream = await file.createWritable();
+      try {
+        await stream.write(data);
+        await stream.close();
+      } catch (error) {
+        await stream.abort().catch(() => {});
+        throw error;
+      }
+    };
+
+    const directories = new Map([['', folder]]);
+    for (const entry of [...zip.file(favoritesThumbnailPath), ...zip.file(favoritesModelPath)]) {
+      const parts = entry.name.split('/');
+      const filename = parts.pop();
+      let prefix = '';
+      let directory = folder;
+      for (const part of parts) {
+        prefix += part + '/';
+        if (!directories.has(prefix)) directories.set(prefix, await directory.getDirectoryHandle(part, { create: true }));
+        directory = directories.get(prefix);
+      }
+      await write(directory, filename, entry);
+    }
+    await write(folder, 'favorites.txt', zip.file('favorites.txt'));
+    await write(folder, 'favorites.json', zip.file('favorites.json'));
+  }
+
+  async function exportFavorites(format) {
+    const button = $('btn-export-favorites');
+    const asFolder = $('favorites-export-format').value === 'folder';
+    $('favorites-export-dialog').close();
+    button.disabled = true;
+    try {
+      let counts;
+      if (asFolder && window.assetViewerFavorites) {
+        const result = await window.assetViewerFavorites.exportFolder(format);
+        if (!result) return;
+        if (result.error) throw new Error(result.detail || t(result.error));
+        counts = result;
+      } else {
+        const parent = asFolder ? await window.showDirectoryPicker({ mode: 'readwrite', id: 'assetviewer-favorites' }) : null;
+        const response = await fetch(`/api/favorites/export?format=${format}`);
+        if (!response.ok) {
+          const data = await response.json().catch(() => ({}));
+          throw new Error(response.status === 404 ? t('exportFavoritesEmpty') : data.error || t('exportFavoritesFailed'));
+        }
+        const archive = await response.blob();
+        if (parent) {
+          await writeFavoritesFolder(parent, archive);
+        } else {
+          const url = URL.createObjectURL(archive);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `AssetViewer-favorites-${format}.zip`;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+        counts = {
+          models: response.headers.get('X-Favorites-Count'),
+          images: response.headers.get('X-Favorites-Thumbnails'),
+        };
+      }
+      showToast(t('exportFavoritesDone')
+        .replace('{models}', counts.models)
+        .replace('{images}', counts.images), 'success');
+    } catch (error) {
+      if (error.name !== 'AbortError') {
+        showToast(error.message || t('exportFavoritesFailed'), 'error');
+      }
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function packFavoritesFolder(files) {
+    const zip = new window.JSZip();
+    let size = 0;
+    for (const file of files) {
+      const relative = file.webkitRelativePath.split('/').slice(1).join('/');
+      if (relative !== 'favorites.json' && !favoritesThumbnailPath.test(relative) && !favoritesModelPath.test(relative)) continue;
+      size += file.size;
+      if (size > 256 * 1024 * 1024) throw new Error(t('favoritesBackupTooLarge'));
+      zip.file(relative, file, { createFolders: false });
+    }
+    if (!zip.file('favorites.json')) throw new Error('Favorites manifest missing');
+    return zip.generateAsync({ type: 'blob' });
+  }
+
+  async function importFavorites(source) {
+    const button = $('btn-import-favorites');
+    button.disabled = true;
+    try {
+      const archive = Array.isArray(source) ? await packFavoritesFolder(source) : source;
+      const response = await fetch('/api/favorites/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/zip' },
+        body: archive,
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || t('importFavoritesFailed'));
+      }
+      const data = await response.json();
+      state.libraryModels = data.models;
+      state.favorites = new Set(data.favorites);
+      if (state.activeModel) {
+        const updated = state.libraryModels.find((model) => model.id === state.activeModel.id);
+        if (updated) {
+          state.activeModel.thumbUrl = updated.thumbUrl;
+          renderActiveCardThumb(state.activeModel);
+        }
+        $('st-favorite').classList.toggle('favorited', state.favorites.has(state.activeModel.id));
+      }
+      renderModelLists();
+      showToast(t('importFavoritesDone')
+        .replace('{models}', data.restored)
+        .replace('{images}', data.thumbnailCount)
+        .replace('{unmatched}', data.unmatched), data.restored ? 'success' : 'info');
+    } catch (error) {
+      showToast(error.message || t('importFavoritesFailed'), 'error');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   async function toggleFavoriteCurrent() {
     if (!state.activeModel) return;
     const id = state.activeModel.id;
@@ -3597,6 +3776,40 @@
     $('btn-rescan-mini').addEventListener('click', () => fetchLibrary(true));
     $('btn-rescan-lib').addEventListener('click', () => fetchLibrary(true));
     $('btn-rescan-settings').addEventListener('click', () => fetchLibrary(true));
+    $('btn-prev-stage-model').addEventListener('click', () => getStageModelNeighbors()[0]?.click());
+    $('btn-next-stage-model').addEventListener('click', () => getStageModelNeighbors()[1]?.click());
+    $('btn-export-favorites').addEventListener('click', () => {
+      if (state.libraryModels.some((model) => state.favorites.has(model.id))) {
+        const select = $('favorites-export-format');
+        const canExportFolder = Boolean(window.assetViewerFavorites || window.showDirectoryPicker);
+        select.querySelector('[value="folder"]').disabled = !canExportFolder;
+        if (!canExportFolder) select.value = 'zip';
+        $('favorites-export-dialog').showModal();
+      } else {
+        showToast(t('exportFavoritesEmpty'));
+      }
+    });
+    $('btn-export-favorites-names').addEventListener('click', () => exportFavorites('filenames'));
+    $('btn-export-favorites-paths').addEventListener('click', () => exportFavorites('paths'));
+    $('btn-import-favorites').addEventListener('click', () => $('favorites-import-dialog').showModal());
+    $('btn-import-favorites-zip').addEventListener('click', () => {
+      $('favorites-import-dialog').close();
+      $('favorites-import-file').click();
+    });
+    $('btn-import-favorites-folder').addEventListener('click', () => {
+      $('favorites-import-dialog').close();
+      $('favorites-import-folder').click();
+    });
+    $('favorites-import-file').addEventListener('change', (event) => {
+      const [file] = event.target.files;
+      event.target.value = '';
+      if (file) importFavorites(file);
+    });
+    $('favorites-import-folder').addEventListener('change', (event) => {
+      const files = Array.from(event.target.files);
+      event.target.value = '';
+      if (files.length) importFavorites(files);
+    });
 
     // Library search, filters & folder tree view
     $('library-search').addEventListener('input', (e) => {
@@ -3878,6 +4091,7 @@
 
     // Keyboard shortcuts
     window.addEventListener('keydown', (e) => {
+      if ($('favorites-export-dialog').open || $('favorites-import-dialog').open) return;
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
       if (e.key === 'Escape') {
         if (!$('confirm-modal').hidden) {

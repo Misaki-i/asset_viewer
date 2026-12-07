@@ -164,11 +164,16 @@
               <svg viewBox="0 0 20 20" width="12" height="12" fill="currentColor"><path d="M10 2.5l2.3 4.7 5.2.7-3.8 3.6.9 5.2L10 14.2 5.4 16.7l.9-5.2-3.8-3.6 5.2-.7L10 2.5z"/></svg>
               <span data-i18n="filterFav">收藏</span>
             </button>
+            <button class="btn-mini-outline" id="btn-export-favorites" type="button" aria-haspopup="dialog" data-i18n="exportFavorites" hidden>导出收藏</button>
+            <button class="btn-mini-outline" id="btn-import-favorites" type="button" aria-haspopup="dialog" data-i18n="importFavorites" hidden>导入收藏</button>
+            <input id="favorites-import-file" type="file" accept=".zip,application/zip" hidden />
+            <input id="favorites-import-folder" type="file" webkitdirectory hidden />
           </div>
           <div class="library-view-bar">
             <div class="segmented-control" id="library-view-switch">
               <button class="seg-btn active" data-view="flat" type="button" data-i18n="viewFlat">列表</button>
               <button class="seg-btn" data-view="tree" type="button" data-i18n="viewTree">文件夹</button>
+              <button class="seg-btn" data-view="grid" type="button" data-i18n="viewGrid">缩略图</button>
             </div>
             <div class="library-tree-actions" id="library-tree-actions" hidden>
               <button class="text-btn" id="btn-tree-expand-all" type="button" data-i18n="expandAll">展开</button>
@@ -351,6 +356,14 @@
           <button class="tool-btn" id="btn-settings" type="button" title="设置">
             <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="2.6"/><path d="M16.2 12.2a1.3 1.3 0 00.26 1.43l.05.05a1.55 1.55 0 11-2.2 2.2l-.05-.05a1.3 1.3 0 00-1.43-.26 1.3 1.3 0 00-.78 1.18v.14a1.55 1.55 0 01-3.1 0v-.08a1.3 1.3 0 00-.84-1.18 1.3 1.3 0 00-1.43.26l-.05.05a1.55 1.55 0 11-2.2-2.2l.05-.05a1.3 1.3 0 00.26-1.43 1.3 1.3 0 00-1.18-.78H3.4a1.55 1.55 0 010-3.1h.08a1.3 1.3 0 001.18-.84 1.3 1.3 0 00-.26-1.43l-.05-.05a1.55 1.55 0 112.2-2.2l.05.05a1.3 1.3 0 001.43.26h.06a1.3 1.3 0 00.78-1.18V3.4a1.55 1.55 0 013.1 0v.08a1.3 1.3 0 00.78 1.18 1.3 1.3 0 001.43-.26l.05-.05a1.55 1.55 0 112.2 2.2l-.05.05a1.3 1.3 0 00-.26 1.43v.06a1.3 1.3 0 001.18.78h.14a1.55 1.55 0 010 3.1h-.08a1.3 1.3 0 00-1.18.78z"/></svg>
           </button>
+          <div class="stage-model-navigation" id="stage-model-navigation" hidden>
+            <button class="tool-btn" id="btn-prev-stage-model" type="button" aria-label="上一个模型" data-i18n-aria="modelPrevious" disabled>
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 10H4m5-5-5 5 5 5"/></svg>
+            </button>
+            <button class="tool-btn" id="btn-next-stage-model" type="button" aria-label="下一个模型" data-i18n-aria="modelNext" disabled>
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10h12m-5-5 5 5-5 5"/></svg>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -754,6 +767,46 @@
       </div>
     </div>
   </div>
+
+  <dialog id="favorites-export-dialog" aria-labelledby="favorites-export-title" aria-describedby="favorites-export-note">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="favorites-export-title" data-i18n="exportFavorites">导出收藏</h3>
+        <form method="dialog">
+          <button class="modal-close-btn" type="submit" aria-label="关闭" data-i18n-aria="previewClose">×</button>
+        </form>
+      </div>
+      <div class="confirm-modal-body">
+        <p class="confirm-modal-msg" id="favorites-export-note" data-i18n="exportFavoritesNote">备份收藏模型、关联资源和已生成的缩略图。清单里的路径指向备份中的模型文件。</p>
+        <label class="favorites-backup-format">
+          <span data-i18n="favoritesExportFormat">保存为</span>
+          <select class="select-control" id="favorites-export-format">
+            <option value="folder" data-i18n="favoritesFolder">文件夹</option>
+            <option value="zip">ZIP</option>
+          </select>
+        </label>
+      </div>
+      <div class="confirm-modal-footer">
+        <button class="btn btn-outline" id="btn-export-favorites-names" type="button" data-i18n="exportFavoriteNames" autofocus>按文件名导出</button>
+        <button class="btn btn-primary" id="btn-export-favorites-paths" type="button" data-i18n="exportFavoritePaths">按包内路径导出</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="favorites-import-dialog" aria-labelledby="favorites-import-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="favorites-import-title" data-i18n="importFavorites">导入收藏</h3>
+        <form method="dialog">
+          <button class="modal-close-btn" type="submit" aria-label="关闭" data-i18n-aria="previewClose">×</button>
+        </form>
+      </div>
+      <div class="confirm-modal-footer">
+        <button class="btn btn-outline" id="btn-import-favorites-zip" type="button" data-i18n="favoritesPickZip">选择 ZIP</button>
+        <button class="btn btn-primary" id="btn-import-favorites-folder" type="button" data-i18n="favoritesPickFolder" autofocus>选择文件夹</button>
+      </div>
+    </div>
+  </dialog>
 
   <!-- Toast Container -->
   <div class="toast-stack" id="toast-stack"></div>

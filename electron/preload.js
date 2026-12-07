@@ -6,3 +6,7 @@ contextBridge.exposeInMainWorld('assetViewerBatch', {
   cancel: () => ipcRenderer.invoke('bundle-batch:cancel'),
   reveal: () => ipcRenderer.invoke('bundle-batch:reveal'),
 });
+
+contextBridge.exposeInMainWorld('assetViewerFavorites', {
+  exportFolder: (format) => ipcRenderer.invoke('favorites:export-folder', format),
+});

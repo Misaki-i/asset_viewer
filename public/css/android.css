@@ -263,6 +263,10 @@
   padding: 0;
 }
 
+.android-offline #library-view-switch [data-view="grid"] {
+  display: none;
+}
+
 .android-offline .segmented-control {
   background: var(--c-surface);
   border: 1px solid var(--c-border-subtle);

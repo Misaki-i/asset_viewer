@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const { startServer } = require('../server');
 const { BundleBatchExport } = require('../lib/unityfs/batch-export');
+const { writeFavoritesBackupFolder } = require('../lib/favorites-backup');
 
 let mainWindow = null;
 let serverHandle = null;
@@ -34,6 +35,28 @@ function bindBatchExport() {
       return handler();
     });
   }
+}
+
+function bindFavoritesExport() {
+  ipcMain.handle('favorites:export-folder', async (event, format) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame ||
+        new URL(event.senderFrame.url).origin !== serverHandle?.url ||
+        (format !== 'filenames' && format !== 'paths')) throw new Error('Invalid favorites export request');
+    const selection = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory', 'createDirectory'] });
+    if (selection.canceled) return null;
+    const response = await fetch(`${serverHandle.url}/api/favorites/export?format=${format}`);
+    if (!response.ok) {
+      if (response.status === 404) return { error: 'exportFavoritesEmpty' };
+      const data = await response.json().catch(() => ({}));
+      return { error: 'exportFavoritesFailed', detail: data.error };
+    }
+    const archive = Buffer.from(await response.arrayBuffer());
+    writeFavoritesBackupFolder(archive, selection.filePaths[0]);
+    return {
+      models: response.headers.get('X-Favorites-Count'),
+      images: response.headers.get('X-Favorites-Thumbnails'),
+    };
+  });
 }
 
 function resolveRuntimeDirs() {
@@ -184,6 +207,7 @@ async function createMainWindow() {
 app.whenReady().then(async () => {
   buildAppMenu();
   bindBatchExport();
+  bindFavoritesExport();
   await createMainWindow();
 
   app.on('activate', async () => {

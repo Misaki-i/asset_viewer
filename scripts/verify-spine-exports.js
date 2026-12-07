@@ -6,7 +6,7 @@ const runtimes = new Map();
 
 function runtimeFor(version) {
   if (!runtimes.has(version)) {
-    const context = { console, window: {}, Math, Date, Uint8Array, Float32Array,
+    const context = { console, window: {}, Math, Date, TextDecoder, Uint8Array, Float32Array,
       Int16Array, Uint16Array, Int32Array, Uint32Array, ArrayBuffer };
     vm.createContext(context);
     const fileName = `spine-webgl-${version}.js`;
@@ -45,7 +45,8 @@ function verifyModel(directory, model) {
   atlas.findRegion = (name) => findRegion(name) ?? findRegion(name.trim());
   const attachments = new spine.AtlasAttachmentLoader(atlas);
   const parser = isJSON ? new spine.SkeletonJson(attachments) : new spine.SkeletonBinary(attachments);
-  const data = parser.readSkeletonData(isJSON ? json : Uint8Array.from(bytes));
+  const source = isJSON ? json : Uint8Array.from(bytes);
+  const data = minor === '3.8' ? parser.readSkeletonData(source, true) : parser.readSkeletonData(source);
   const skeleton = new spine.Skeleton(data);
   const state = new spine.AnimationState(new spine.AnimationStateData(data));
   for (const animation of data.animations) {

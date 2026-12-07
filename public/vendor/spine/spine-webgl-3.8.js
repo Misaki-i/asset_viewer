@@ -4091,14 +4091,15 @@ var spine;
 			this.linkedMeshes = new Array();
 			this.attachmentLoader = attachmentLoader;
 		}
-		SkeletonBinary.prototype.readSkeletonData = function (binary) {
+		SkeletonBinary.prototype.readSkeletonData = function (binary, allowSpine3875) {
 			var scale = this.scale;
 			var skeletonData = new spine.SkeletonData();
 			skeletonData.name = "";
 			var input = new BinaryInput(binary);
 			skeletonData.hash = input.readString();
 			skeletonData.version = input.readString();
-			if ("3.8.75" == skeletonData.version)
+			// AssetViewer opts into reading this legacy export without changing its version.
+			if ("3.8.75" == skeletonData.version && !allowSpine3875)
 				throw new Error("Unsupported skeleton data, please export with a newer version of Spine.");
 			skeletonData.x = input.readFloat();
 			skeletonData.y = input.readFloat();
@@ -4250,6 +4251,8 @@ var spine;
 			n = input.readInt(true);
 			for (var i = 0; i < n; i++)
 				skeletonData.animations.push(this.readAnimation(input, input.readString(), skeletonData));
+			if ("3.8.75" == skeletonData.version && input.index !== binary.byteLength)
+				throw new Error("Spine 3.8.75 skeleton data was not fully consumed.");
 			return skeletonData;
 		};
 		SkeletonBinary.prototype.readSkin = function (input, skeletonData, defaultSkin, nonessential) {
@@ -4793,10 +4796,11 @@ var spine;
 	}());
 	spine.SkeletonBinary = SkeletonBinary;
 	var BinaryInput = (function () {
+		var utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 		function BinaryInput(data, strings, index, buffer) {
 			if (strings === void 0) { strings = new Array(); }
 			if (index === void 0) { index = 0; }
-			if (buffer === void 0) { buffer = new DataView(data.buffer); }
+			if (buffer === void 0) { buffer = new DataView(data.buffer, data.byteOffset, data.byteLength); }
 			this.strings = strings;
 			this.index = index;
 			this.buffer = buffer;
@@ -4848,26 +4852,12 @@ var spine;
 					return "";
 			}
 			byteCount--;
-			var chars = "";
-			var charCount = 0;
-			for (var i = 0; i < byteCount;) {
-				var b = this.readByte();
-				switch (b >> 4) {
-					case 12:
-					case 13:
-						chars += String.fromCharCode(((b & 0x1F) << 6 | this.readByte() & 0x3F));
-						i += 2;
-						break;
-					case 14:
-						chars += String.fromCharCode(((b & 0x0F) << 12 | (this.readByte() & 0x3F) << 6 | this.readByte() & 0x3F));
-						i += 3;
-						break;
-					default:
-						chars += String.fromCharCode(b);
-						i++;
-				}
-			}
-			return chars;
+			// Decode the length-prefixed bytes before resolving attachment names.
+			if (byteCount < 0 || byteCount > this.buffer.byteLength - this.index)
+				throw new Error("Invalid Spine binary string length.");
+			var bytes = new Uint8Array(this.buffer.buffer, this.buffer.byteOffset + this.index, byteCount);
+			this.index += byteCount;
+			return utf8.decode(bytes);
 		};
 		BinaryInput.prototype.readFloat = function () {
 			var value = this.buffer.getFloat32(this.index);
@@ -5502,7 +5492,7 @@ var spine;
 			this.linkedMeshes = new Array();
 			this.attachmentLoader = attachmentLoader;
 		}
-		SkeletonJson.prototype.readSkeletonData = function (json) {
+		SkeletonJson.prototype.readSkeletonData = function (json, allowSpine3875) {
 			var scale = this.scale;
 			var skeletonData = new spine.SkeletonData();
 			var root = typeof (json) === "string" ? JSON.parse(json) : json;
@@ -5510,7 +5500,7 @@ var spine;
 			if (skeletonMap != null) {
 				skeletonData.hash = skeletonMap.hash;
 				skeletonData.version = skeletonMap.spine;
-				if ("3.8.75" == skeletonData.version)
+				if ("3.8.75" == skeletonData.version && !allowSpine3875)
 					throw new Error("Unsupported skeleton data, please export with a newer version of Spine.");
 				skeletonData.x = skeletonMap.x;
 				skeletonData.y = skeletonMap.y;
