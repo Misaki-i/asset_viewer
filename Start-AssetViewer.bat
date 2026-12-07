@@ -5,10 +5,6 @@ where node.exe >nul 2>&1 || (
     echo Node.js was not found. Install Node.js 22.12 or later and reopen this launcher.
     goto :failed_in_project
 )
-where npm.cmd >nul 2>&1 || (
-    echo npm was not found. Install Node.js with npm and reopen this launcher.
-    goto :failed_in_project
-)
 node scripts\start-windows.js
 if errorlevel 1 goto :failed_in_project
 popd

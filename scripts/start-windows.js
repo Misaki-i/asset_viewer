@@ -1,6 +1,5 @@
-const { spawn, spawnSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 const { isIP } = require('node:net');
-const { setTimeout: delay } = require('node:timers/promises');
 
 const cmd = process.env.ComSpec || 'cmd.exe';
 
@@ -52,9 +51,9 @@ function openBrowser(url) {
 }
 
 async function main() {
-  let getWebConfig;
+  let getWebConfig, startServer;
   try {
-    ({ getWebConfig } = require('../server'));
+    ({ getWebConfig, startServer } = require('../server'));
   } catch (error) {
     if (error.code !== 'MODULE_NOT_FOUND') throw error;
     throw new Error(`A required module is missing. Run npm install in the project folder.\n${error.message}`);
@@ -65,46 +64,45 @@ async function main() {
   const probe = () => checkService(url, config.workspaceId);
   const occupied = () => new Error(`The port for ${url} is already in use by another service or checkout. Stop it or set PORT to a free port.`);
   const status = await probe();
-  if (status === 'ready') {
+  if (status === 'occupied') throw occupied();
+
+  let started;
+  if (status === 'available') {
+    console.log(`Starting AssetViewer at ${url}...`);
+    try {
+      // Run the listener in the foreground Node process attached to this CMD window.
+      started = await startServer(config);
+    } catch (error) {
+      if (error.code !== 'EADDRINUSE') throw error;
+      // Another launcher may have bound the port since the first check.
+      if (await probe() !== 'ready') throw occupied();
+    }
+  }
+
+  if (!started) {
     console.log('AssetViewer is already running from this workspace.');
     openBrowser(url);
     return;
   }
-  if (status === 'occupied') throw occupied();
 
-  console.log(`Starting AssetViewer at ${url} with npm start...`);
-  const server = spawn(cmd, ['/d', '/c', 'npm.cmd', 'start'], { stdio: 'inherit' });
-  let spawnError;
-  const exited = new Promise((resolve) => {
-    server.once('error', (error) => {
-      spawnError = error;
-      resolve(1);
-    });
-    server.once('exit', resolve);
-  });
-  const waitForReady = async () => {
-    const deadline = Date.now() + 30_000;
-    while (Date.now() < deadline) {
-      const state = await probe();
-      if (state === 'ready') return;
-      if (state === 'occupied') throw occupied();
-      if (spawnError) throw spawnError;
-      if (server.exitCode !== null || server.signalCode !== null) {
-        throw new Error(`npm start ended before AssetViewer was ready (${server.signalCode || `exit code ${server.exitCode}`}). Check the npm output above.`);
-      }
-      await delay(250);
-    }
-    throw new Error(`AssetViewer did not respond at ${url} within 30 seconds. Check the npm output above.`);
-  };
-
+  const { server, modelCount } = started;
   try {
-    await waitForReady();
-    openBrowser(url);
+    if (await probe() !== 'ready') {
+      throw new Error(`AssetViewer did not pass its readiness check at ${url}.`);
+    }
   } catch (error) {
-    server.unref();
+    server.close();
+    server.closeAllConnections();
     throw error;
   }
-  process.exitCode = (await exited) ?? 1;
+
+  console.log(`AssetViewer server running at ${url}`);
+  console.log(`Discovered ${modelCount} local model(s) in ./models`);
+  try {
+    openBrowser(url);
+  } catch (error) {
+    console.error(error.message);
+  }
 }
 
 main().catch((error) => {
