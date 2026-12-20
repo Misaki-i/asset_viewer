@@ -62,6 +62,8 @@
     sessionModels: [],
     favorites: new Set(),
     customDirs: [],
+    projects: [],
+    activeProjectId: '',
     githubRepos: [],
     githubCache: { fileCount: 0, totalBytes: 0 },
     hiddenLocalCount: 0,
@@ -75,6 +77,8 @@
     sidebarSearch: '',
     quickSearch: '',
     libraryFilter: 'all',
+    libraryDirKey: '',
+    libraryDirLabel: '',
     librarySearch: '',
     libraryRenderLimit: window.NativeOffline ? 30 : 60,
     expandedFolders: new Set(),
@@ -384,6 +388,15 @@
     document.querySelectorAll('#mode-dropdown .dropdown-item').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.mode === prefs.mode);
     });
+    syncLeftNavRailActive();
+  }
+
+  function syncLeftNavRailActive() {
+    const rail = $('left-nav-rail');
+    if (!rail) return;
+    rail.querySelectorAll('[data-rail-mode]').forEach((btn) => {
+      btn.classList.toggle('active', prefs.mode === btn.dataset.railMode);
+    });
   }
 
   function switchMode(mode) {
@@ -456,6 +469,7 @@
       }
       if (Array.isArray(data.customDirs)) {
         state.customDirs = data.customDirs;
+        if (Array.isArray(data.projects)) state.projects = data.projects;
       }
       if (Array.isArray(data.githubRepos)) {
         state.githubRepos = data.githubRepos;
@@ -592,6 +606,9 @@
     }
 
     div.addEventListener('click', () => loadModel(model));
+    if (!window.NativeOffline) {
+      div.addEventListener('contextmenu', (ev) => openModelProjectMenu(ev, model));
+    }
     return div;
   }
 
@@ -758,6 +775,9 @@
             });
           }
           item.addEventListener('click', () => loadModel(m));
+          if (!window.NativeOffline) {
+            item.addEventListener('contextmenu', (ev) => openModelProjectMenu(ev, m));
+          }
           childrenBox.appendChild(item);
         }
       };
@@ -776,6 +796,9 @@
         row.querySelector('.folder-chevron').textContent = nowOpen ? '▾' : '▸';
         syncStageModelNavigation();
       });
+      if (!window.NativeOffline) {
+        row.addEventListener('contextmenu', (ev) => openFolderProjectMenu(ev, node));
+      }
 
       group.appendChild(childrenBox);
       container.appendChild(group);
@@ -831,8 +854,471 @@
       all.slice(0, 12).forEach((m) => viewerList.appendChild(renderModelRow(m, true)));
     }
 
+    renderProjectRail(all);
     renderLibraryList(all, isTree);
     syncStageModelNavigation();
+  }
+
+  // --- Custom Projects (Left Nav Rail) ---
+  let editingProjectId = null;
+  let editingProjectIconDataUrl = '';
+  let editingProjectClearIcon = false;
+  let editingProjectModelIds = [];
+  let draggedProjectId = '';
+
+  function getModelProjectRootKey(model) {
+    if (!model) return '';
+    if (model.source === 'github' && model.githubRepoId) return `repo:${model.githubRepoId}`;
+    const dirParts = model.relDir ? model.relDir.split('/').filter(Boolean) : [];
+    if ((model.rootKey === 'models' || model.rootKey === 'uploads') && dirParts.length > 0) {
+      return `${model.rootKey}/${dirParts[0]}`;
+    }
+    return model.rootKey || '';
+  }
+
+  function collectProjectSourceOptions(all) {
+    const map = new Map();
+    for (const r of state.githubRepos || []) {
+      const key = `repo:${r.id}`;
+      map.set(key, {
+        kind: 'repo',
+        key,
+        rawId: r.id,
+        label: `${r.owner}/${r.repo}`,
+        sub: r.provider ? r.provider.toUpperCase() : 'Git',
+        count: 0,
+      });
+    }
+    for (const m of all) {
+      const k = getModelProjectRootKey(m);
+      if (!k) continue;
+      if (!map.has(k)) {
+        const isRepo = k.startsWith('repo:');
+        const label = k.includes('/')
+          ? k
+          : (m.rootLabel || k);
+        map.set(k, {
+          kind: isRepo ? 'repo' : 'root',
+          key: k,
+          rawId: isRepo ? k.slice(5) : k,
+          label,
+          sub: m.source === 'sample' ? '示例' : '本地目录',
+          count: 0,
+        });
+      }
+      map.get(k).count += 1;
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  }
+
+  function modelMatchesProject(model, project) {
+    if (!project || !project.sources) return false;
+    const { roots = [], repos = [], modelIds = [] } = project.sources;
+    if (modelIds.includes(model.id)) return true;
+    if (model.githubRepoId && repos.includes(model.githubRepoId)) return true;
+    const rk = getModelProjectRootKey(model);
+    if (rk && !rk.startsWith('repo:') && roots.includes(rk)) return true;
+    return false;
+  }
+
+  function hideContextMenu() {
+    const menu = $('app-context-menu');
+    if (menu) {
+      menu.hidden = true;
+      menu.innerHTML = '';
+    }
+  }
+
+  function showContextMenu(x, y, entries) {
+    const menu = $('app-context-menu');
+    if (!menu || !entries.length) return;
+    menu.innerHTML = '';
+    for (const entry of entries) {
+      if (entry.type === 'divider') {
+        const d = document.createElement('div');
+        d.className = 'context-menu-divider';
+        menu.appendChild(d);
+      } else if (entry.type === 'title') {
+        const tEl = document.createElement('div');
+        tEl.className = 'context-menu-title';
+        tEl.textContent = entry.label;
+        menu.appendChild(tEl);
+      } else {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `context-menu-item${entry.danger ? ' danger' : ''}`;
+        if (entry.checked !== undefined) {
+          const chk = document.createElement('span');
+          chk.className = 'context-menu-check';
+          chk.textContent = entry.checked ? '✓' : '';
+          btn.appendChild(chk);
+        }
+        const txt = document.createElement('span');
+        txt.textContent = entry.label;
+        btn.appendChild(txt);
+        btn.addEventListener('click', () => {
+          hideContextMenu();
+          entry.onClick?.();
+        });
+        menu.appendChild(btn);
+      }
+    }
+    menu.hidden = false;
+    const rect = menu.getBoundingClientRect();
+    const left = Math.min(window.innerWidth - rect.width - 8, Math.max(8, x));
+    const top = Math.min(window.innerHeight - rect.height - 8, Math.max(8, y));
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+  }
+
+  async function updateProjectSources(project, nextSources, toastMsg) {
+    const res = await fetch(`/api/projects/${encodeURIComponent(project.id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sources: nextSources }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '更新项目失败');
+    state.projects = data.projects || state.projects;
+    renderModelLists();
+    if (toastMsg) showToast(toastMsg, 'success');
+  }
+
+  function openModelProjectMenu(ev, model) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const items = [{ type: 'title', label: `添加到项目 · ${model.name}` }];
+    if ((state.projects || []).length === 0) {
+      items.push({
+        label: '＋ 新建项目并添加',
+        onClick: () => openProjectModal(null, { modelIds: [model.id], nameHint: model.name }),
+      });
+    } else {
+      for (const proj of state.projects) {
+        const direct = (proj.sources?.modelIds || []).includes(model.id);
+        const viaRule = modelMatchesProject(model, proj);
+        items.push({
+          label: proj.name,
+          checked: viaRule,
+          onClick: async () => {
+            try {
+              const curIds = new Set(proj.sources?.modelIds || []);
+              if (direct) {
+                curIds.delete(model.id);
+                await updateProjectSources(proj, { ...proj.sources, modelIds: [...curIds] }, `已从「${proj.name}」移除`);
+              } else {
+                curIds.add(model.id);
+                await updateProjectSources(proj, { ...proj.sources, modelIds: [...curIds] }, `已添加到「${proj.name}」`);
+              }
+            } catch (err) {
+              showToast(err.message || '操作失败', 'error');
+            }
+          },
+        });
+      }
+      items.push({ type: 'divider' });
+      items.push({
+        label: '＋ 新建项目并添加',
+        onClick: () => openProjectModal(null, { modelIds: [model.id] }),
+      });
+    }
+    showContextMenu(ev.clientX, ev.clientY, items);
+  }
+
+  function openFolderProjectMenu(ev, node) {
+    const models = collectModelsInTreeNode(node);
+    if (!models.length) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const ids = models.map((m) => m.id);
+    const items = [{ type: 'title', label: `将文件夹添加到项目 (${models.length})` }];
+    if ((state.projects || []).length === 0) {
+      items.push({
+        label: '＋ 新建项目并添加',
+        onClick: () => openProjectModal(null, { modelIds: ids, nameHint: node.name }),
+      });
+    } else {
+      for (const proj of state.projects) {
+        const allIncluded = models.every((m) => modelMatchesProject(m, proj));
+        items.push({
+          label: proj.name,
+          checked: allIncluded,
+          onClick: async () => {
+            try {
+              const curIds = new Set(proj.sources?.modelIds || []);
+              if (allIncluded) {
+                ids.forEach((id) => curIds.delete(id));
+                await updateProjectSources(proj, { ...proj.sources, modelIds: [...curIds] }, `已从「${proj.name}」移除 ${ids.length} 个模型`);
+              } else {
+                ids.forEach((id) => curIds.add(id));
+                await updateProjectSources(proj, { ...proj.sources, modelIds: [...curIds] }, `已将 ${ids.length} 个模型添加到「${proj.name}」`);
+              }
+            } catch (err) {
+              showToast(err.message || '操作失败', 'error');
+            }
+          },
+        });
+      }
+      items.push({ type: 'divider' });
+      items.push({
+        label: '＋ 新建项目并添加',
+        onClick: () => openProjectModal(null, { modelIds: ids, nameHint: node.name }),
+      });
+    }
+    showContextMenu(ev.clientX, ev.clientY, items);
+  }
+
+  function syncLeftNavRailActive() {
+    const rail = $('left-nav-rail');
+    if (!rail) return;
+    rail.querySelectorAll('[data-rail-mode]').forEach((btn) => {
+      const mode = btn.dataset.railMode;
+      const active = mode === 'library'
+        ? (prefs.mode === 'library' && !state.activeProjectId)
+        : prefs.mode === mode;
+      btn.classList.toggle('active', active);
+    });
+    rail.querySelectorAll('[data-project-id]').forEach((btn) => {
+      btn.classList.toggle('active', prefs.mode === 'library' && state.activeProjectId === btn.dataset.projectId);
+    });
+  }
+
+  function renderProjectRail(all) {
+    const container = $('nav-rail-projects');
+    if (!container || window.NativeOffline) return;
+
+    const projects = Array.isArray(state.projects) ? state.projects : [];
+    if (state.activeProjectId && !projects.some((p) => p.id === state.activeProjectId)) {
+      state.activeProjectId = '';
+    }
+
+    container.innerHTML = '';
+    for (const proj of projects) {
+      const count = all.filter((m) => modelMatchesProject(m, proj)).length;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'nav-rail-btn dir-item';
+      btn.dataset.projectId = proj.id;
+      btn.dataset.tooltip = `${proj.name} (${count})`;
+      btn.setAttribute('aria-label', proj.name);
+      btn.draggable = true;
+
+      const avatar = document.createElement('span');
+      avatar.className = 'nav-rail-avatar';
+      const fallbackText = (proj.shortLabel || proj.name || '项').slice(0, 2);
+      if (proj.iconUrl) {
+        const img = document.createElement('img');
+        img.src = proj.iconUrl;
+        img.alt = proj.name;
+        img.loading = 'lazy';
+        img.onerror = () => { avatar.textContent = fallbackText; };
+        avatar.appendChild(img);
+      } else {
+        avatar.textContent = fallbackText;
+      }
+      btn.appendChild(avatar);
+
+      btn.addEventListener('click', () => {
+        document.body.classList.remove('sidebar-collapsed');
+        state.activeProjectId = proj.id;
+        state.libraryFilter = 'all';
+        state.libraryRenderLimit = 60;
+        document.querySelectorAll('.filter-pill').forEach((p) => p.classList.toggle('active', p.dataset.filter === 'all'));
+        switchMode('library');
+        renderModelLists();
+      });
+
+      btn.addEventListener('contextmenu', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        showContextMenu(ev.clientX, ev.clientY, [
+          { type: 'title', label: `${proj.name} (${count})` },
+          { label: '编辑项目', onClick: () => openProjectModal(proj) },
+          { label: '删除项目', danger: true, onClick: () => deleteProject(proj) },
+        ]);
+      });
+
+      btn.addEventListener('dragstart', (ev) => {
+        draggedProjectId = proj.id;
+        btn.classList.add('dragging');
+        if (ev.dataTransfer) {
+          ev.dataTransfer.effectAllowed = 'move';
+          ev.dataTransfer.setData('text/plain', proj.id);
+        }
+      });
+      btn.addEventListener('dragend', () => {
+        draggedProjectId = '';
+        btn.classList.remove('dragging');
+        container.querySelectorAll('.drag-over').forEach((el) => el.classList.remove('drag-over'));
+      });
+      btn.addEventListener('dragover', (ev) => {
+        if (!draggedProjectId || draggedProjectId === proj.id) return;
+        ev.preventDefault();
+        btn.classList.add('drag-over');
+      });
+      btn.addEventListener('dragleave', () => {
+        btn.classList.remove('drag-over');
+      });
+      btn.addEventListener('drop', async (ev) => {
+        ev.preventDefault();
+        btn.classList.remove('drag-over');
+        const fromId = draggedProjectId;
+        if (!fromId || fromId === proj.id) return;
+        const ids = projects.map((p) => p.id);
+        const fromIdx = ids.indexOf(fromId);
+        const toIdx = ids.indexOf(proj.id);
+        if (fromIdx === -1 || toIdx === -1) return;
+        ids.splice(fromIdx, 1);
+        ids.splice(toIdx, 0, fromId);
+        try {
+          const res = await fetch('/api/projects/reorder', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ids }),
+          });
+          const data = await res.json();
+          if (res.ok && Array.isArray(data.projects)) {
+            state.projects = data.projects;
+            renderModelLists();
+          }
+        } catch (err) {
+          showToast(err.message || '排序保存失败', 'error');
+        }
+      });
+
+      container.appendChild(btn);
+    }
+
+    syncLeftNavRailActive();
+  }
+
+  function renderProjectIconPreview() {
+    const preview = $('project-icon-preview');
+    const clearBtn = $('btn-project-icon-clear');
+    if (!preview) return;
+    const name = $('project-name-input')?.value.trim() || '';
+    const shortVal = $('project-short-input')?.value.trim() || '';
+    const existing = editingProjectId ? state.projects.find((p) => p.id === editingProjectId) : null;
+    const src = editingProjectIconDataUrl || (!editingProjectClearIcon && existing?.iconUrl ? existing.iconUrl : '');
+    preview.innerHTML = '';
+    if (src) {
+      const img = document.createElement('img');
+      img.src = src;
+      img.alt = name || '项目图标';
+      preview.appendChild(img);
+      if (clearBtn) clearBtn.hidden = false;
+    } else {
+      preview.textContent = (shortVal || name || '项').slice(0, 2);
+      if (clearBtn) clearBtn.hidden = true;
+    }
+  }
+
+  function openProjectModal(project = null, preset = {}) {
+    const modal = $('project-modal');
+    if (!modal) return;
+    editingProjectId = project ? project.id : null;
+    editingProjectIconDataUrl = '';
+    editingProjectClearIcon = false;
+    editingProjectModelIds = project ? [...(project.sources?.modelIds || [])] : [...(preset.modelIds || [])];
+
+    $('project-modal-title').textContent = project ? '编辑项目' : '新建项目';
+    $('project-name-input').value = project ? project.name : (preset.nameHint || '');
+    $('project-short-input').value = project ? (project.shortLabel || '') : '';
+    $('btn-project-delete').hidden = !project;
+    renderProjectIconPreview();
+
+    const listEl = $('project-sources-list');
+    listEl.innerHTML = '';
+    const options = collectProjectSourceOptions(allAvailableModels());
+    const selRoots = new Set(project?.sources?.roots || []);
+    const selRepos = new Set(project?.sources?.repos || []);
+    if (options.length === 0) {
+      listEl.innerHTML = '<div class="empty-mini">暂无可绑定的文件夹或仓库，创建后也可右键模型添加。</div>';
+    } else {
+      for (const opt of options) {
+        const row = document.createElement('label');
+        row.className = 'project-source-item';
+        const checked = opt.kind === 'repo' ? selRepos.has(opt.rawId) : selRoots.has(opt.rawId);
+        row.innerHTML = `
+          <input type="checkbox" data-source-kind="${opt.kind}" data-source-id="${escapeHtml(opt.rawId)}" ${checked ? 'checked' : ''} />
+          <span class="project-source-name" title="${escapeHtml(opt.label)}">${escapeHtml(opt.label)}</span>
+          <span class="project-source-count">${escapeHtml(opt.sub)} · ${opt.count}</span>
+        `;
+        listEl.appendChild(row);
+      }
+    }
+    modal.hidden = false;
+    setTimeout(() => $('project-name-input')?.focus(), 40);
+  }
+
+  async function saveProjectFromModal() {
+    const name = $('project-name-input').value.trim();
+    if (!name) {
+      showToast('请输入项目名称', 'error');
+      return;
+    }
+    const shortLabel = $('project-short-input').value.trim();
+    const roots = [];
+    const repos = [];
+    $('project-sources-list').querySelectorAll('input[type="checkbox"]:checked').forEach((input) => {
+      if (input.dataset.sourceKind === 'repo') repos.push(input.dataset.sourceId);
+      else roots.push(input.dataset.sourceId);
+    });
+    const payload = {
+      name,
+      shortLabel,
+      sources: { roots, repos, modelIds: editingProjectModelIds },
+    };
+    if (editingProjectIconDataUrl) payload.iconDataUrl = editingProjectIconDataUrl;
+    else if (editingProjectClearIcon) payload.clearIcon = true;
+
+    const btn = $('btn-project-save');
+    btn.disabled = true;
+    try {
+      const url = editingProjectId ? `/api/projects/${encodeURIComponent(editingProjectId)}` : '/api/projects';
+      const method = editingProjectId ? 'PUT' : 'POST';
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '保存项目失败');
+      state.projects = data.projects || [];
+      $('project-modal').hidden = true;
+      if (!editingProjectId && data.project?.id) {
+        state.activeProjectId = data.project.id;
+        switchMode('library');
+      }
+      renderModelLists();
+      showToast(editingProjectId ? `已更新项目「${name}」` : `已创建项目「${name}」`, 'success');
+    } catch (err) {
+      showToast(err.message || '保存项目失败', 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function deleteProject(project) {
+    if (!project) return;
+    const ok = await openConfirmDialog({
+      title: '删除项目',
+      message: `确定删除项目「${project.name}」吗？\n仅移除左侧分类与绑定配置，不会删除任何本地模型文件。`,
+      confirmText: '确认删除',
+    });
+    if (!ok) return;
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(project.id)}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '删除项目失败');
+      state.projects = data.projects || [];
+      if (state.activeProjectId === project.id) state.activeProjectId = '';
+      $('project-modal').hidden = true;
+      renderModelLists();
+      showToast(`已删除项目「${project.name}」`, 'success');
+    } catch (err) {
+      showToast(err.message || '删除项目失败', 'error');
+    }
   }
 
   function renderLibraryList(all, isTree) {
@@ -840,8 +1326,12 @@
     libList.classList.toggle('is-tree', isTree);
     libList.classList.toggle('is-grid', !window.NativeOffline && prefs.libraryView === 'grid');
     libList.innerHTML = '';
+    const activeProject = state.activeProjectId
+      ? state.projects.find((p) => p.id === state.activeProjectId)
+      : null;
     const q = state.librarySearch.trim().toLowerCase();
     const filtered = all.filter((m) => {
+      if (activeProject && !modelMatchesProject(m, activeProject)) return false;
       if (state.libraryFilter === 'live2d' && m.engine !== 'live2d') return false;
       if (state.libraryFilter === 'spine' && m.engine !== 'spine') return false;
       if (state.libraryFilter === 'github' && m.source !== 'github') return false;
@@ -853,6 +1343,15 @@
       }
       return true;
     });
+
+    const dirBanner = $('library-dir-banner');
+    const dirBannerLabel = $('library-dir-banner-label');
+    if (dirBanner && dirBannerLabel) {
+      dirBanner.hidden = !activeProject;
+      if (activeProject) {
+        dirBannerLabel.textContent = `${activeProject.name} · ${filtered.length}`;
+      }
+    }
 
     if (filtered.length === 0) {
       if (window.NativeOffline && all.length === 0) {
@@ -3649,6 +4148,110 @@
       $('gh-download-stop').disabled = true;
       $('gh-download-detail').textContent = t('ghDownloadStop');
     });
+    // Left Vertical Navigation Rail (l2d.su style)
+    const rail = $('left-nav-rail');
+    if (rail) {
+      const tooltip = document.createElement('div');
+      tooltip.className = 'nav-rail-tooltip';
+      tooltip.hidden = true;
+      document.body.appendChild(tooltip);
+
+      rail.addEventListener('pointerover', (e) => {
+        const btn = e.target.closest('.nav-rail-btn[data-tooltip]');
+        if (!btn) return;
+        const rect = btn.getBoundingClientRect();
+        tooltip.textContent = btn.dataset.tooltip;
+        tooltip.style.left = `${rect.right + 10}px`;
+        tooltip.style.top = `${rect.top + rect.height / 2}px`;
+        tooltip.hidden = false;
+      });
+      rail.addEventListener('pointerout', (e) => {
+        if (!e.relatedTarget || !rail.contains(e.relatedTarget) || !e.relatedTarget.closest('.nav-rail-btn[data-tooltip]')) {
+          tooltip.hidden = true;
+        }
+      });
+
+      $('btn-toggle-sidebar')?.addEventListener('click', () => {
+        document.body.classList.toggle('sidebar-collapsed');
+        setTimeout(() => {
+          if (state.activeEngine === 'live2d') live2dEngine?.resize();
+          if (state.activeEngine === 'spine') spineEngine?.resize();
+        }, 60);
+      });
+
+      rail.querySelectorAll('[data-rail-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.body.classList.remove('sidebar-collapsed');
+          if (btn.dataset.railMode === 'library') {
+            state.activeProjectId = '';
+          }
+          switchMode(btn.dataset.railMode);
+          if (btn.dataset.railMode === 'library') renderModelLists();
+        });
+      });
+
+      $('btn-add-project')?.addEventListener('click', () => openProjectModal(null));
+    }
+
+    // Active project banner actions
+    $('btn-edit-active-project')?.addEventListener('click', () => {
+      const proj = state.projects.find((p) => p.id === state.activeProjectId);
+      if (proj) openProjectModal(proj);
+    });
+    $('btn-clear-dir-filter')?.addEventListener('click', () => {
+      state.activeProjectId = '';
+      state.libraryRenderLimit = window.NativeOffline ? 30 : 60;
+      renderModelLists();
+    });
+
+    // Project Modal bindings
+    $('btn-close-project-modal')?.addEventListener('click', () => { $('project-modal').hidden = true; });
+    $('btn-project-cancel')?.addEventListener('click', () => { $('project-modal').hidden = true; });
+    $('project-modal')?.addEventListener('click', (e) => {
+      if (e.target === $('project-modal')) $('project-modal').hidden = true;
+    });
+    $('project-name-input')?.addEventListener('input', renderProjectIconPreview);
+    $('project-short-input')?.addEventListener('input', renderProjectIconPreview);
+    $('btn-project-icon-upload')?.addEventListener('click', () => $('project-icon-input')?.click());
+    $('project-icon-input')?.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      if (file.size > 2 * 1024 * 1024) {
+        showToast('图标文件不能超过 2 MB', 'error');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        editingProjectIconDataUrl = String(reader.result || '');
+        editingProjectClearIcon = false;
+        renderProjectIconPreview();
+      };
+      reader.readAsDataURL(file);
+    });
+    $('btn-project-icon-clear')?.addEventListener('click', () => {
+      editingProjectIconDataUrl = '';
+      editingProjectClearIcon = true;
+      renderProjectIconPreview();
+    });
+    $('btn-project-save')?.addEventListener('click', saveProjectFromModal);
+    $('btn-project-delete')?.addEventListener('click', () => {
+      const proj = state.projects.find((p) => p.id === editingProjectId);
+      if (proj) void deleteProject(proj);
+    });
+
+    // Close context menu on outside click / scroll / Escape
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#app-context-menu')) hideContextMenu();
+    });
+    document.addEventListener('scroll', hideContextMenu, true);
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        hideContextMenu();
+        if ($('project-modal') && !$('project-modal').hidden) $('project-modal').hidden = true;
+      }
+    });
+
     // Mode switcher dropdown
     $('mode-switcher-btn').addEventListener('click', (e) => {
       e.stopPropagation();

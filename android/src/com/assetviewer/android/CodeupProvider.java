@@ -48,14 +48,17 @@ final class CodeupProvider {
             .put("owner", slash < 0 ? org.isEmpty() ? "Codeup" : org : address.substring(0, slash)).put("repo", address.substring(slash + 1))
             .put("branch", branch).put("subPath", sub).put("gitUsername", user);
     }
-    static String api(JSONObject config) throws Exception {
+    static String apiBase(JSONObject config) throws Exception {
         String base = endpoint(config.getString("apiEndpoint"));
-        return base + "/oapi/v1/codeup/" + (base.equals("https://openapi-rdc.aliyuncs.com") ? "organizations/" + enc(config.getString("organizationId")) + "/" : "") + "repositories/" + enc(config.getString("repositoryId"));
+        return base + "/oapi/v1/codeup/" + (base.equals("https://openapi-rdc.aliyuncs.com") ? "organizations/" + enc(config.getString("organizationId")) + "/" : "") + "repositories";
     }
-    static Object request(GitHubLibrary.Transport network, JSONObject config, String token, String suffix) throws Exception {
+    static String api(JSONObject config) throws Exception {
+        return apiBase(config) + "/" + enc(config.getString("repositoryId"));
+    }
+    static Object requestUrl(GitHubLibrary.Transport network, String fullUrl, String token) throws Exception {
         Map<String,String> headers = new HashMap<>(); headers.put("Accept", "application/json"); headers.put("x-yunxiao-token", token);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        network.transfer(api(config) + suffix, headers, null, out, 48L * 1024 * 1024);
+        network.transfer(fullUrl, headers, null, out, 48L * 1024 * 1024);
         Object result = new JSONTokener(new String(out.toByteArray(), StandardCharsets.UTF_8)).nextValue();
         if (result instanceof JSONObject) {
             JSONObject obj = (JSONObject) result;
@@ -63,6 +66,61 @@ final class CodeupProvider {
             if (obj.has("result")) return obj.get("result");
         }
         return result;
+    }
+    static Object request(GitHubLibrary.Transport network, JSONObject config, String token, String suffix) throws Exception {
+        return requestUrl(network, api(config) + suffix, token);
+    }
+    private static String normPath(String value) {
+        if (value == null) return "";
+        return value.trim().replaceFirst("(?i)^https?://[^/]+/", "").replaceAll("^/+|/+$", "").replaceFirst("(?i)\\.git$", "").toLowerCase(Locale.ROOT);
+    }
+    private static JSONObject fetchRepoMeta(GitHubLibrary.Transport network, JSONObject config, String token) throws Exception {
+        try {
+            return (JSONObject) request(network, config, token, "");
+        } catch (Exception first) {
+            String rawId = config.optString("repositoryId");
+            if (rawId.matches("\\d+") || first.getMessage() == null || !first.getMessage().contains("404")) throw first;
+            String shortName = rawId.contains("/") ? rawId.substring(rawId.lastIndexOf('/') + 1) : rawId;
+            if (rawId.toLowerCase(Locale.ROOT).startsWith("codeup/") && !shortName.isEmpty()) {
+                String stripped = rawId.substring(7);
+                try {
+                    JSONObject meta = (JSONObject) requestUrl(network, apiBase(config) + "/" + enc(stripped), token);
+                    config.put("repositoryId", meta.has("id") ? String.valueOf(meta.get("id")) : stripped);
+                    return meta;
+                } catch (Exception ignored) { }
+            }
+            Object listed = null;
+            try {
+                listed = requestUrl(network, apiBase(config) + "?search=" + enc(shortName) + "&perPage=100", token);
+            } catch (Exception searchErr) {
+                if (searchErr.getMessage() == null || !searchErr.getMessage().contains("404")) throw searchErr;
+            }
+            if (!(listed instanceof JSONArray) || ((JSONArray) listed).length() == 0) {
+                listed = requestUrl(network, apiBase(config) + "?perPage=100", token);
+            }
+            if (!(listed instanceof JSONArray)) throw first;
+            JSONArray arr = (JSONArray) listed;
+            String c1 = normPath(rawId), c2 = normPath(rawId.replaceFirst("(?i)^codeup/", ""));
+            String target = shortName.toLowerCase(Locale.ROOT);
+            JSONObject match = null, fallback = null;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject item = arr.getJSONObject(i);
+                String pwn = normPath(item.optString("pathWithNamespace", item.optString("path_with_namespace")));
+                String httpPath = normPath(item.optString("httpUrlToRepo", item.optString("http_url_to_repo")));
+                String webPath = normPath(item.optString("webUrl", item.optString("web_url")));
+                if ((!pwn.isEmpty() && (pwn.equals(c1) || pwn.equals(c2))) || (!httpPath.isEmpty() && (httpPath.equals(c1) || httpPath.equals(c2))) || (!webPath.isEmpty() && (webPath.equals(c1) || webPath.equals(c2)))) {
+                    match = item; break;
+                }
+                if (fallback == null && (target.equals(item.optString("path").trim().toLowerCase(Locale.ROOT)) || target.equals(item.optString("name").trim().toLowerCase(Locale.ROOT)))) {
+                    fallback = item;
+                }
+            }
+            JSONObject chosen = match != null ? match : fallback;
+            if (chosen == null || !chosen.has("id")) throw first;
+            config.put("repositoryId", String.valueOf(chosen.get("id")));
+            if (!chosen.optString("defaultBranch").isEmpty() && !chosen.optString("httpUrlToRepo").isEmpty()) return chosen;
+            return (JSONObject) request(network, config, token, "");
+        }
     }
     static String cloneUrl(JSONObject config, String value) throws Exception {
         URI u = trusted(value); String api = endpoint(config.getString("apiEndpoint"));
@@ -72,7 +130,7 @@ final class CodeupProvider {
     }
     static JSONObject scan(GitHubLibrary.Transport network, JSONObject config, String token) throws Exception {
         if (token.isEmpty()) throw new IOException("Codeup 必须填写个人访问令牌");
-        JSONObject meta = (JSONObject) request(network, config, token, "");
+        JSONObject meta = fetchRepoMeta(network, config, token);
         String branch = config.optString("branch"); if (branch.isEmpty()) branch = meta.optString("defaultBranch");
         if (branch.isEmpty()) throw new IOException("Codeup 仓库没有默认分支");
         JSONObject commit = (JSONObject) request(network, config, token, "/branches/" + enc(branch));

@@ -65,9 +65,10 @@ function createApp(options = {}) {
   const DATA_DIR = options.dataDir || path.join(ROOT_DIR, 'data');
   const GH_CACHE_DIR = path.join(DATA_DIR, 'github-cache');
   const THUMBS_DIR = path.join(DATA_DIR, 'thumbnails');
+  const PROJECT_ICONS_DIR = path.join(DATA_DIR, 'project-icons');
   const STATE_FILE = path.join(DATA_DIR, 'state.json');
 
-  for (const dir of [UPLOADS_DIR, DATA_DIR, GH_CACHE_DIR, THUMBS_DIR]) {
+  for (const dir of [UPLOADS_DIR, DATA_DIR, GH_CACHE_DIR, THUMBS_DIR, PROJECT_ICONS_DIR]) {
     fs.mkdirSync(dir, { recursive: true });
   }
   if (!options.samplesDir && fs.existsSync(MODELS_DIR)) {
@@ -88,12 +89,13 @@ function createApp(options = {}) {
           githubRepos: Array.isArray(parsed.githubRepos) ? parsed.githubRepos : [],
           githubModels: parsed.githubModels && typeof parsed.githubModels === 'object' ? parsed.githubModels : {},
           hiddenModels: Array.isArray(parsed.hiddenModels) ? parsed.hiddenModels : [],
+          projects: Array.isArray(parsed.projects) ? parsed.projects : [],
         };
       }
     } catch {
       // ignore
     }
-    return { favorites: [], customDirs: [], githubRepos: [], githubModels: {}, hiddenModels: [] };
+    return { favorites: [], customDirs: [], githubRepos: [], githubModels: {}, hiddenModels: [], projects: [] };
   }
 
   function saveState(state) {
@@ -296,6 +298,177 @@ function createApp(options = {}) {
     }
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     return res.sendFile(absTarget);
+  });
+
+  // --- Custom Projects (User-defined collections for the left navigation rail) ---
+  function safeProjectId(id) {
+    const raw = String(id || '').trim();
+    return /^[a-z0-9_-]{4,64}$/i.test(raw) ? raw : '';
+  }
+
+  function sanitizeProjectSources(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const uniqStrings = (arr) => Array.from(new Set(
+      (Array.isArray(arr) ? arr : [])
+        .map((v) => String(v || '').trim())
+        .filter(Boolean)
+    )).slice(0, 5000);
+    return {
+      roots: uniqStrings(src.roots),
+      repos: uniqStrings(src.repos),
+      modelIds: uniqStrings(src.modelIds),
+    };
+  }
+
+  function findProjectIconUrl(id) {
+    const sid = safeProjectId(id);
+    if (!sid) return null;
+    for (const ext of ['webp', 'png', 'jpg']) {
+      const file = path.join(PROJECT_ICONS_DIR, `${sid}.${ext}`);
+      if (fs.existsSync(file)) {
+        const mtime = Math.floor(fs.statSync(file).mtimeMs);
+        return `/project-icons/${sid}.${ext}?v=${mtime}`;
+      }
+    }
+    return null;
+  }
+
+  function deleteProjectIcons(id) {
+    const sid = safeProjectId(id);
+    if (!sid) return;
+    for (const ext of ['webp', 'png', 'jpg']) {
+      const file = path.join(PROJECT_ICONS_DIR, `${sid}.${ext}`);
+      if (fs.existsSync(file)) {
+        try { fs.unlinkSync(file); } catch { /* ignore */ }
+      }
+    }
+  }
+
+  function saveProjectIconDataUrl(id, dataUrl) {
+    const sid = safeProjectId(id);
+    const match = String(dataUrl || '').match(/^data:image\/(webp|png|jpeg);base64,([A-Za-z0-9+/=\s]+)$/);
+    if (!sid || !match) throw new Error('无效的图标格式（支持 PNG / JPG / WebP）');
+    const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
+    const buf = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+    if (buf.length === 0 || buf.length > 2 * 1024 * 1024) {
+      throw new Error('图标文件体积超出限制（最大 2 MB）');
+    }
+    deleteProjectIcons(sid);
+    fs.writeFileSync(path.join(PROJECT_ICONS_DIR, `${sid}.${ext}`), buf);
+    return findProjectIconUrl(sid);
+  }
+
+  function sanitizeProjectForClient(p, idx = 0) {
+    return {
+      id: p.id,
+      name: String(p.name || '未命名项目').slice(0, 60),
+      shortLabel: String(p.shortLabel || '').slice(0, 4),
+      iconUrl: findProjectIconUrl(p.id),
+      sources: sanitizeProjectSources(p.sources),
+      order: Number.isFinite(p.order) ? p.order : idx,
+    };
+  }
+
+  function listPublicProjects() {
+    const list = Array.isArray(appState.projects) ? appState.projects : [];
+    return [...list]
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+      .map((p, idx) => sanitizeProjectForClient(p, idx));
+  }
+
+  app.get('/project-icons/:fileName', (req, res) => {
+    const raw = path.basename(req.params.fileName || '');
+    if (!/^[a-z0-9_-]+\.(webp|png|jpg)$/i.test(raw)) {
+      return res.status(400).json({ error: 'Invalid icon name' });
+    }
+    const absTarget = path.resolve(PROJECT_ICONS_DIR, raw);
+    if (!absTarget.startsWith(path.resolve(PROJECT_ICONS_DIR) + path.sep) || !fs.existsSync(absTarget)) {
+      return res.status(404).json({ error: 'Icon not found' });
+    }
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    return res.sendFile(absTarget);
+  });
+
+  app.get('/api/projects', (req, res) => {
+    res.json({ projects: listPublicProjects() });
+  });
+
+  app.post('/api/projects/reorder', (req, res) => {
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
+    const byId = new Map((appState.projects || []).map((p) => [p.id, p]));
+    const next = [];
+    for (const id of ids) {
+      if (byId.has(id)) {
+        next.push(byId.get(id));
+        byId.delete(id);
+      }
+    }
+    for (const rest of byId.values()) next.push(rest);
+    appState.projects = next.map((p, idx) => ({ ...p, order: idx }));
+    saveState(appState);
+    res.json({ projects: listPublicProjects() });
+  });
+
+  app.post('/api/projects', (req, res) => {
+    try {
+      const name = String(req.body?.name || '').trim().slice(0, 60);
+      if (!name) return res.status(400).json({ error: '请输入项目名称' });
+      const shortLabel = String(req.body?.shortLabel || '').trim().slice(0, 4);
+      const id = `proj-${randomUUID().slice(0, 12)}`;
+      const sources = sanitizeProjectSources(req.body?.sources);
+      if (req.body?.iconDataUrl) {
+        saveProjectIconDataUrl(id, req.body.iconDataUrl);
+      }
+      const order = Array.isArray(appState.projects) ? appState.projects.length : 0;
+      const project = { id, name, shortLabel, sources, order };
+      appState.projects = [...(appState.projects || []), project];
+      saveState(appState);
+      return res.json({ project: sanitizeProjectForClient(project, order), projects: listPublicProjects() });
+    } catch (err) {
+      return res.status(400).json({ error: err.message || '创建项目失败' });
+    }
+  });
+
+  app.put('/api/projects/:id', (req, res) => {
+    try {
+      const id = safeProjectId(req.params.id);
+      const idx = (appState.projects || []).findIndex((p) => p.id === id);
+      if (!id || idx === -1) return res.status(404).json({ error: '项目不存在' });
+      const cur = appState.projects[idx];
+      const next = { ...cur };
+      if (req.body?.name !== undefined) {
+        const name = String(req.body.name || '').trim().slice(0, 60);
+        if (!name) return res.status(400).json({ error: '项目名称不能为空' });
+        next.name = name;
+      }
+      if (req.body?.shortLabel !== undefined) {
+        next.shortLabel = String(req.body.shortLabel || '').trim().slice(0, 4);
+      }
+      if (req.body?.sources !== undefined) {
+        next.sources = sanitizeProjectSources(req.body.sources);
+      }
+      if (req.body?.clearIcon) {
+        deleteProjectIcons(id);
+      } else if (req.body?.iconDataUrl) {
+        saveProjectIconDataUrl(id, req.body.iconDataUrl);
+      }
+      appState.projects = appState.projects.map((p, i) => (i === idx ? next : p));
+      saveState(appState);
+      return res.json({ project: sanitizeProjectForClient(next, idx), projects: listPublicProjects() });
+    } catch (err) {
+      return res.status(400).json({ error: err.message || '更新项目失败' });
+    }
+  });
+
+  app.delete('/api/projects/:id', (req, res) => {
+    const id = safeProjectId(req.params.id);
+    const exists = (appState.projects || []).some((p) => p.id === id);
+    if (!id || !exists) return res.status(404).json({ error: '项目不存在' });
+    appState.projects = appState.projects.filter((p) => p.id !== id);
+    appState.projects = appState.projects.map((p, idx) => ({ ...p, order: idx }));
+    deleteProjectIcons(id);
+    saveState(appState);
+    return res.json({ ok: true, projects: listPublicProjects() });
   });
 
   // Save rendered model thumbnail (128x128 WebP/PNG data URL)
@@ -647,6 +820,7 @@ function createApp(options = {}) {
       models,
       favorites: appState.favorites,
       customDirs: appState.customDirs,
+      projects: listPublicProjects(),
       githubRepos: appState.githubRepos.map(sanitizeGitHubRepoForClient),
       githubCache: getCacheStats(GH_CACHE_DIR),
       hiddenCount: Array.isArray(appState.hiddenModels) ? appState.hiddenModels.length : 0,

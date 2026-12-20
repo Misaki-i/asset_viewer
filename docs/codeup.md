@@ -21,6 +21,9 @@ Token 至少需要实际仓库访问权，以及代码库信息、分支信息�
 ## 扫描与下载行为
 
 - 扫描先读取仓库默认分支，再解析其当前提交，随后按固定提交逐层查询目录树。只识别 Live2D / Spine 文件，不下载完整历史。
+- **Region 版仓库 ID 自动解析**：当直接按克隆地址或路径请求返回 `404` 时，桌面端与 Android 端会自动尝试去除 `/codeup/` 前缀，并回退调用仓库列表接口（先尝试 `search`，若返回 `404` 再回退至 `?perPage=100`）按 `pathWithNamespace` / `httpUrlToRepo` / `webUrl` 解析出真实数字仓库 ID 并回写复用。
+- **桌面端直连阿里云**：桌面端 `lib/codeup.js` 对 Codeup OpenAPI、LFS Batch 与 OSS 下载默认启用 `bypassProxy: true`，避免本地系统代理（VPN）将国内 `*.aliyuncs.com` 请求错误路由导致 `404`。
+- **错误详情展示**：桌面端请求失败时会在错误提示中附带实际失败的接口路径及平台返回的 `errorCode` / `errorMessage`（不包含 Token），便于快速排查权限或缺失文件。
 - 扫描结果与缓存保留 `provider: codeup`，界面显示 Codeup 标识。旧 GitHub 配置无需迁移。
 - 复用原有“按需下载 / 下载全部模型”的确认、进度、停止后续模型、缓存清理与离线重开流程。Android 下载仍由原生前台服务执行。
 - 模型引用允许访问模型目录之外、仓库范围之内的共享资源；不允许越过仓库根目录。

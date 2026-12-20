@@ -31,7 +31,13 @@ network.httpGet=async(address,options={})=>{
     assert.equal(u.searchParams.get('ref'),revision);const p=decodeURIComponent(u.pathname.split('/files/')[1]);assert(p in files,p);
     const content=Buffer.from(files[p]);return response({encoding:'base64',content:content.toString('base64'),size:content.length});
   }
-  return response({defaultBranch:'feature/models',httpUrlToRepo:u.hostname==='openapi-rdc.aliyuncs.com'?'https://codeup.aliyun.com/org/team/assets.git':'https://org.devops.aliyuncs.com/team/assets.git'});
+  if(u.pathname.endsWith('/repositories') && u.searchParams.get('search')==='spark_asset'){
+    return response([{id:987654,name:'spark_asset',path:'spark_asset',pathWithNamespace:'codeup/spark_asset',httpUrlToRepo:'https://org.devops.aliyuncs.com/codeup/spark_asset.git',defaultBranch:'feature/models'}]);
+  }
+  if(u.pathname.endsWith('/repositories/codeup%2Fspark_asset') || u.pathname.endsWith('/repositories/spark_asset')){
+    return {ok:false,status:404,buffer:Buffer.from('{}'),json:()=>({})};
+  }
+  return response({defaultBranch:'feature/models',httpUrlToRepo:u.hostname==='openapi-rdc.aliyuncs.com'?'https://codeup.aliyun.com/org/team/assets.git':'https://org.devops.aliyuncs.com/codeup/spark_asset.git'});
 };
 const codeup=require('../lib/codeup'),github=require('../lib/github');
 (async()=>{
@@ -54,6 +60,10 @@ const codeup=require('../lib/codeup'),github=require('../lib/github');
     badTree=true;await assert.rejects(github.scanGitHubRepo(repo),/路径/);badTree=false;
     const region={...codeup.parseCodeupInput({...input,repo:'https://org.devops.aliyuncs.com/team/assets.git',organizationId:''}),token,id:'region'};
     await github.scanGitHubRepo(region);assert(requests.some(r=>r.address.includes('org.devops.aliyuncs.com/oapi/v1/codeup/repositories/team%2Fassets')));
+    const regionFallback={...codeup.parseCodeupInput({...input,repo:'https://org.devops.aliyuncs.com/codeup/spark_asset.git',organizationId:''}),token,id:'region-fallback'};
+    await github.scanGitHubRepo(regionFallback);
+    assert.equal(regionFallback.repositoryId,'987654');
+    assert(requests.some(r=>r.address.includes('/oapi/v1/codeup/repositories/987654/branches/')));
     const {startServer}=require('../server');const started=await startServer({port:0,dataDir:path.join(temp,'server-data'),modelsDir:path.join(temp,'models'),uploadsDir:path.join(temp,'uploads'),samplesDir:path.join(temp,'samples')});server=started.server;
     const res=await fetch(started.url+'/api/github/repos',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});const connected=await res.json();assert.equal(res.status,200,JSON.stringify(connected));assert.equal(connected.repo.provider,'codeup');assert(!JSON.stringify(connected).includes(token));
     const m=connected.models.find(m=>m.engine==='live2d');const download=await fetch(started.url+'/api/models/'+m.id+'/prefetch?all=1',{method:'POST'});const events=(await download.text()).trim().split('\n').map(JSON.parse);const done=events.find(e=>e.type==='done');assert(done);assert.deepEqual(done.failedFiles,[]);assert(requests.some(r=>r.address.includes('voice.wav')));
