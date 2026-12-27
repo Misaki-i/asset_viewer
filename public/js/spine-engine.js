@@ -200,6 +200,8 @@ class SpineEngine {
       : parser.readSkeletonData(skeletonAsset);
 
     const skeleton = new spineLib.Skeleton(skeletonData);
+    const initialSkin = skeletonData.skins.find((skin) => skin.name !== 'default') || skeletonData.defaultSkin;
+    if (initialSkin) skeleton.setSkin(initialSkin);
     skeleton.setToSetupPose();
     skeleton.updateWorldTransform(spineLib.Physics ? spineLib.Physics.update : undefined);
 
@@ -230,7 +232,7 @@ class SpineEngine {
       this.playAnimation(defaultAnim.name);
     }
 
-    this.activeSkin = skeleton.skin ? skeleton.skin.name : (skeletonData.skins[0] ? skeletonData.skins[0].name : 'default');
+    this.activeSkin = skeleton.skin?.name ?? 'default';
     this.resetView();
 
     this.lastFrameTime = performance.now() / 1000;
