@@ -844,6 +844,38 @@
   </dialog>
 
   <!-- Create / Edit Custom Project Modal -->
+  <dialog id="project-export-dialog" aria-labelledby="project-export-title">
+    <form class="modal-card" id="project-export-form" method="dialog">
+      <div class="modal-header">
+        <h3 id="project-export-title">导出项目</h3>
+      </div>
+      <div class="confirm-modal-body">
+        <label class="field-label" for="project-export-name">导出文件夹名称</label>
+        <input class="text-input" id="project-export-name" type="text" maxlength="80" autofocus
+               autocomplete="off" aria-describedby="project-export-note" />
+        <p class="setting-desc" id="project-export-note">留空使用默认名称。重名时自动加上 (2)、(3) 等后缀。</p>
+      </div>
+      <div class="confirm-modal-footer">
+        <button class="btn btn-outline" id="project-export-cancel" type="button">取消</button>
+        <button class="btn btn-primary" id="project-export-next" type="submit">选择保存位置</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="project-progress" aria-labelledby="project-progress-title" aria-describedby="project-progress-name">
+    <h3 id="project-progress-title"></h3>
+    <p id="project-progress-name"></p>
+    <div class="project-progress-meta">
+      <span id="project-progress-stage" role="status"></span>
+      <strong id="project-progress-percent"></strong>
+    </div>
+    <progress id="project-progress-meter" aria-labelledby="project-progress-stage"></progress>
+    <div class="project-progress-meta">
+      <span id="project-progress-detail"></span>
+      <button type="button" class="btn btn-outline" id="project-progress-stop" hidden>停止</button>
+    </div>
+  </dialog>
+
   <div class="modal-backdrop" id="project-modal" hidden>
     <div class="modal-card project-modal-card" role="dialog" aria-modal="true" aria-labelledby="project-modal-title">
       <div class="modal-header">
@@ -877,6 +909,10 @@
       </div>
       <div class="confirm-modal-footer">
         <button class="btn btn-outline" id="btn-project-delete" type="button" style="margin-right:auto;color:var(--danger);" hidden>删除项目</button>
+        <button class="btn btn-outline" id="btn-project-import" type="button">导入项目文件夹</button>
+        <button class="text-btn" id="btn-project-import-zip" type="button" style="margin-right:auto;">导入 ZIP</button>
+        <input id="project-folder-input" type="file" webkitdirectory directory multiple hidden />
+        <input id="project-backup-input" type="file" accept=".zip,application/zip" hidden />
         <button class="btn btn-outline" id="btn-project-cancel" type="button">取消</button>
         <button class="btn btn-primary" id="btn-project-save" type="button">保存项目</button>
       </div>

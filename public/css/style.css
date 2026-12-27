@@ -3189,6 +3189,7 @@ body.web-fullscreen .stage-card {
   z-index: 160;
 }
 
+#project-export-dialog,
 #favorites-export-dialog,
 #favorites-import-dialog {
   width: min(440px, 92vw);
@@ -3200,6 +3201,52 @@ body.web-fullscreen .stage-card {
   color: var(--text);
 }
 
+#project-export-name {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+}
+
+#project-progress {
+  margin: auto;
+  width: min(400px, 92vw);
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-float);
+  font-variant-numeric: tabular-nums;
+}
+
+#project-progress-title { margin: 0; font-size: 18px; }
+#project-progress-name {
+  margin: 6px 0 22px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.project-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+
+#project-progress-percent { color: var(--accent); }
+#project-progress-detail { color: var(--text-secondary); }
+#project-progress-meter {
+  display: block;
+  width: 100%;
+  height: 12px;
+  margin: 10px 0;
+  accent-color: var(--accent);
+}
+
+#project-export-dialog::backdrop,
+#project-progress::backdrop,
 #favorites-export-dialog::backdrop,
 #favorites-import-dialog::backdrop {
   background: rgba(15, 23, 42, 0.45);
@@ -3263,6 +3310,7 @@ body.web-fullscreen .stage-card {
   padding: 12px 20px 18px;
 }
 
+.project-modal-card .confirm-modal-footer,
 #favorites-export-dialog .confirm-modal-footer,
 #favorites-import-dialog .confirm-modal-footer {
   flex-wrap: wrap;

@@ -1118,15 +1118,7 @@
       }
       btn.appendChild(avatar);
 
-      btn.addEventListener('click', () => {
-        document.body.classList.remove('sidebar-collapsed');
-        state.activeProjectId = proj.id;
-        state.libraryFilter = 'all';
-        state.libraryRenderLimit = 60;
-        document.querySelectorAll('.filter-pill').forEach((p) => p.classList.toggle('active', p.dataset.filter === 'all'));
-        switchMode('library');
-        renderModelLists();
-      });
+      btn.addEventListener('click', () => selectLibraryProject(proj.id));
 
       btn.addEventListener('contextmenu', (ev) => {
         ev.preventDefault();
@@ -1134,6 +1126,7 @@
         showContextMenu(ev.clientX, ev.clientY, [
           { type: 'title', label: `${proj.name} (${count})` },
           { label: '编辑项目', onClick: () => openProjectModal(proj) },
+          { label: '导出项目', onClick: () => openProjectExportDialog(proj) },
           { label: '删除项目', danger: true, onClick: () => deleteProject(proj) },
         ]);
       });
@@ -1213,6 +1206,16 @@
     }
   }
 
+  function selectLibraryProject(id) {
+    document.body.classList.remove('sidebar-collapsed');
+    state.activeProjectId = id;
+    state.libraryFilter = 'all';
+    state.libraryRenderLimit = 60;
+    document.querySelectorAll('.filter-pill').forEach((p) => p.classList.toggle('active', p.dataset.filter === 'all'));
+    switchMode('library');
+    renderModelLists();
+  }
+
   function openProjectModal(project = null, preset = {}) {
     const modal = $('project-modal');
     if (!modal) return;
@@ -1225,6 +1228,8 @@
     $('project-name-input').value = project ? project.name : (preset.nameHint || '');
     $('project-short-input').value = project ? (project.shortLabel || '') : '';
     $('btn-project-delete').hidden = !project;
+    $('btn-project-import').hidden = Boolean(project);
+    $('btn-project-import-zip').hidden = Boolean(project);
     renderProjectIconPreview();
 
     const listEl = $('project-sources-list');
@@ -1318,6 +1323,207 @@
       showToast(`已删除项目「${project.name}」`, 'success');
     } catch (err) {
       showToast(err.message || '删除项目失败', 'error');
+    }
+  }
+
+  function openProjectProgress(title, name, stage) {
+    const dialog = $('project-progress');
+    const meter = $('project-progress-meter');
+    const stop = $('project-progress-stop');
+    let stream;
+    $('project-progress-title').textContent = title;
+    $('project-progress-name').textContent = name;
+    dialog.oncancel = event => event.preventDefault();
+    stop.onclick = () => {
+      state.batchThumbAbort = true;
+      stop.disabled = true;
+    };
+    stop.disabled = false;
+    function update(label, done = 0, total = 0, bytes = false) {
+      $('project-progress-stage').textContent = label;
+      $('project-progress-percent').textContent = total ? Math.floor(done / total * 100) + '%' : '';
+      $('project-progress-detail').textContent = total
+        ? (bytes ? formatBytes(done) + ' / ' + formatBytes(total) : done + ' / ' + total)
+        : '请稍候…';
+      if (total) {
+        meter.max = total;
+        meter.value = done;
+      } else meter.removeAttribute('value');
+    }
+    function disconnect() {
+      stream?.close();
+      stream = null;
+    }
+    function connect() {
+      if (!window.EventSource) return Promise.resolve('');
+      return new Promise(resolve => {
+        stream = new EventSource('/api/projects/progress');
+        const fallback = () => {
+          clearTimeout(timer);
+          disconnect();
+          resolve('');
+        };
+        const timer = setTimeout(fallback, 2000);
+        stream.onerror = fallback;
+        stream.onmessage = event => {
+          if (!stream) return;
+          const data = JSON.parse(event.data);
+          if (data.token) {
+            clearTimeout(timer);
+            resolve('?progress=' + encodeURIComponent(data.token));
+          } else update(data.stage, data.done, data.total);
+        };
+      });
+    }
+    update(stage);
+    stop.hidden = true;
+    dialog.showModal();
+    return { update, connect, disconnect, stop, close() { disconnect(); dialog.close(); } };
+  }
+
+  function openProjectExportDialog(project) {
+    const dialog = $('project-export-dialog');
+    const input = $('project-export-name');
+    const invalid = /[<>:"/\\|?*\x00-\x1f]/g;
+    const defaultName = 'AssetViewer-' + (project.name.replace(invalid, '_').replace(/[. ]+$/, '') || 'Project');
+    input.placeholder = defaultName;
+    input.value = '';
+    input.setCustomValidity('');
+    input.oninput = () => input.setCustomValidity('');
+    $('project-export-next').textContent = window.showDirectoryPicker ? '选择保存位置' : '继续导出';
+    $('project-export-cancel').onclick = () => dialog.close();
+    $('project-export-form').onsubmit = event => {
+      event.preventDefault();
+      const name = input.value.trim() || defaultName;
+      if (name.match(invalid) || name.endsWith('.') || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(name)) {
+        input.setCustomValidity('请使用有效的文件夹名称，避免特殊字符、保留名称或末尾的句点。');
+        input.reportValidity();
+        return;
+      }
+      dialog.close();
+      void exportLibraryProject(project, name);
+    };
+    dialog.showModal();
+  }
+
+  async function exportLibraryProject(project, name) {
+    let progress;
+    try {
+      const libraryIds = new Set(state.libraryModels.map((model) => model.id));
+      const temporary = state.sessionModels.find((model) => !libraryIds.has(model.id) && modelMatchesProject(model, project));
+      if (temporary) throw new Error(`请先将临时模型「${temporary.name}」导入资源库，再导出项目`);
+      if (state.batchThumbRunning) throw new Error('请等待缩略图生成完成后再导出');
+      let parent;
+      if (window.showDirectoryPicker) {
+        try {
+          parent = await window.showDirectoryPicker({ id: 'project-export', mode: 'readwrite' });
+        } catch (error) {
+          if (error.name === 'AbortError') return;
+          throw error;
+        }
+      } else if (!window.confirm('当前环境无法直接写入目录。建议使用桌面版或在本机 Chrome / Edge 打开。是否改为下载 ZIP，解压后即可导入整个文件夹？')) {
+        return;
+      }
+      progress = openProjectProgress('导出项目', project.name, '正在准备项目');
+      const missing = state.libraryModels.filter(m => modelMatchesProject(m, project) && !m.thumbUrl);
+      if (missing.length) {
+        const previous = state.activeModel;
+        progress.stop.hidden = false;
+        try {
+          if (!await generateThumbnails(missing, progress.update)) return;
+        } finally {
+          progress.stop.hidden = true;
+          progress.update('正在恢复预览');
+          if (previous) await loadModel(previous);
+          else unloadCurrentModel();
+        }
+      }
+      progress.update('正在打包项目');
+      const query = await progress.connect();
+      const response = await fetch(`/api/projects/${encodeURIComponent(project.id)}/export${query}`);
+      progress.disconnect();
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(result.error || '导出项目失败');
+      }
+      const models = Number(response.headers.get('X-Project-Model-Count'));
+      const images = Number(response.headers.get('X-Project-Thumbnails'));
+      if (images < models && !window.confirm('有 ' + (models - images) + ' 个模型缺少有效缩略图，仍要保存项目吗？')) {
+        await response.body.cancel();
+        return;
+      }
+      const total = Number(response.headers.get('Content-Length'));
+      let done = 0;
+      let lastUpdate = 0;
+      const label = '正在接收项目文件';
+      progress.update(label, 0, total, true);
+      const body = response.body.pipeThrough(new TransformStream({
+        transform(chunk, controller) {
+          done += chunk.byteLength;
+          if (done === total || performance.now() - lastUpdate >= 80) {
+            lastUpdate = performance.now();
+            progress.update(label, done, total, true);
+          }
+          controller.enqueue(chunk);
+        },
+        flush() { progress.update('正在准备写入文件'); },
+      }));
+      const archive = await new Response(body, { headers: { 'Content-Type': 'application/zip' } }).blob();
+      const folder = parent && await writeBackupFolder(parent, archive, name, progress.update);
+      if (!parent) downloadBlob(archive, name + '.zip');
+      showToast((parent ? '已保存至 ' + parent.name + '/' + folder : '已开始下载 ' + name + '.zip') +
+        '，包含 ' + models + ' 个模型、' + images + ' 张缩略图', 'success');
+    } catch (error) {
+      showToast(error.message || '导出项目失败', 'error');
+    } finally {
+      progress?.close();
+    }
+  }
+
+  function uploadProject(file, query, update) {
+    return new Promise((resolve, reject) => {
+      const request = new XMLHttpRequest();
+      request.open('POST', '/api/projects/import' + query);
+      request.responseType = 'json';
+      request.setRequestHeader('Content-Type', 'application/zip');
+      request.upload.onprogress = e => update('正在传输项目文件', e.loaded, file.size, true);
+      request.upload.onload = () => update('正在读取项目清单');
+      request.onerror = request.onabort = () => reject(new Error('项目上传中断'));
+      request.onload = () => {
+        if (request.status === 200 && request.response?.project) resolve(request.response);
+        else {
+          const message = request.response?.error;
+          reject(new Error(message && !message.startsWith('ADM-ZIP:') ? message : '导入失败，请选择完整的 AssetViewer 项目 ZIP 文件'));
+        }
+      };
+      request.send(file);
+    });
+  }
+
+  async function importLibraryProject(source) {
+    const button = $('btn-project-import');
+    const folder = Array.isArray(source);
+    const name = folder ? source[0].webkitRelativePath.split('/')[0] : source.name;
+    const progress = openProjectProgress('导入项目', name, '正在准备导入');
+    button.disabled = true;
+    try {
+      const file = folder ? await packBackupFolder(source, 'project.json', progress.update) : source;
+      const query = await progress.connect();
+      const result = await uploadProject(file, query, progress.update);
+      progress.disconnect();
+      progress.update('正在刷新项目列表');
+      state.libraryModels = result.models;
+      state.projects = result.projects;
+      state.librarySearch = '';
+      $('library-search').value = '';
+      $('project-modal').hidden = true;
+      selectLibraryProject(result.project.id);
+      showToast(`已导入项目「${result.project.name}」及 ${result.project.sources.modelIds.length} 个模型`, 'success');
+    } catch (error) {
+      showToast(error.message || '导入项目失败', 'error');
+    } finally {
+      progress.close();
+      button.disabled = false;
     }
   }
 
@@ -2136,6 +2342,7 @@
           }
         }, 420);
       }
+      return true;
     } catch (err) {
       if (seq !== state.loadSeq) return;
       console.error(err);
@@ -3780,7 +3987,6 @@
   }
 
   async function runBatchThumbnails() {
-    const btn = $('btn-batch-thumbs');
     if (state.batchThumbRunning) {
       state.batchThumbAbort = true;
       return;
@@ -3794,6 +4000,11 @@
       return;
     }
 
+    await generateThumbnails(targets);
+  }
+
+  async function generateThumbnails(targets, report) {
+    const btn = $('btn-batch-thumbs');
     state.batchThumbRunning = true;
     syncStageModelNavigation();
     state.batchThumbAbort = false;
@@ -3811,25 +4022,28 @@
       for (let i = 0; i < targets.length; i++) {
         if (state.batchThumbAbort) break;
         const m = targets[i];
+        report?.('正在生成缩略图', i, targets.length);
         btn.textContent = `停止 (${i + 1}/${targets.length})`;
-        await loadModel(m);
+        if (!await loadModel(m)) continue;
         await nextFrames();
         await new Promise((r) => setTimeout(r, 200));
         if (state.batchThumbAbort) break;
+        if (state.activeModel?.id !== m.id) continue;
         let saved = await saveModelThumbnail(m, 'auto', true);
         if (!saved && !state.batchThumbAbort) {
           await nextFrames();
           await new Promise((r) => setTimeout(r, 280));
-          saved = await saveModelThumbnail(m, 'auto', true);
+          if (state.activeModel?.id === m.id) saved = await saveModelThumbnail(m, 'auto', true);
         }
         if (saved) okCount += 1;
       }
-      showToast(
+      if (!report || state.batchThumbAbort) showToast(
         state.batchThumbAbort
           ? `已停止批量生成，本次生成 ${okCount} 张缩略图`
           : `批量生成完成：已保存 ${okCount} 张角色缩略图`,
         okCount > 0 ? 'success' : 'error'
       );
+      return !state.batchThumbAbort;
     } finally {
       state.batchThumbRunning = false;
       syncStageModelNavigation();
@@ -3875,12 +4089,36 @@
   }
 
   const favoritesThumbnailPath = /^thumbnails\/[1-9]\d*\.(webp|png|jpg)$/;
-  const favoritesModelPath = /^models\/[1-9]\d*\/.+/;
+  const projectThumbnailPath = /^thumbnails\/[^/]+\.(webp|png|jpg)$/;
+  const backupModelPath = /^models\/.+/;
 
-  async function writeFavoritesFolder(parent, archive) {
+  const projectIconPath = /^icon\.(png|webp|jpg)$/;
+
+  async function availableProjectFolderName(parent, name) {
+    for (let i = 1; ; i++) {
+      const candidate = i === 1 ? name : name + ' (' + i + ')';
+      try {
+        await parent.getDirectoryHandle(candidate);
+      } catch (error) {
+        if (error.name === 'NotFoundError') return candidate;
+        if (error.name !== 'TypeMismatchError') throw error;
+      }
+    }
+  }
+
+  async function writeBackupFolder(parent, archive, projectName, report) {
     const zip = await window.JSZip.loadAsync(archive);
     const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
-    const folder = await parent.getDirectoryHandle(`AssetViewer-favorites-${stamp}-${crypto.randomUUID().slice(0, 8)}`, { create: true });
+    const folderName = projectName
+      ? await availableProjectFolderName(parent, projectName)
+      : 'AssetViewer-favorites-' + stamp + '-' + crypto.randomUUID().slice(0, 8);
+    const folder = await parent.getDirectoryHandle(folderName, { create: true });
+    const entries = [...zip.file(projectName ? projectThumbnailPath : favoritesThumbnailPath), ...zip.file(backupModelPath)];
+    // Write the manifest last so an interrupted export cannot be imported as complete.
+    if (projectName) entries.push(...zip.file(projectIconPath), zip.file('project.json'));
+    else entries.push(zip.file('favorites.txt'), zip.file('favorites.json'));
+    let done = 0;
+    report?.('正在写入项目目录', done, entries.length);
     const write = async (directory, name, entry) => {
       const data = await entry.async('uint8array');
       const file = await directory.getFileHandle(name, { create: true });
@@ -3895,7 +4133,7 @@
     };
 
     const directories = new Map([['', folder]]);
-    for (const entry of [...zip.file(favoritesThumbnailPath), ...zip.file(favoritesModelPath)]) {
+    for (const entry of entries) {
       const parts = entry.name.split('/');
       const filename = parts.pop();
       let prefix = '';
@@ -3906,9 +4144,20 @@
         directory = directories.get(prefix);
       }
       await write(directory, filename, entry);
+      report?.('正在写入项目目录', ++done, entries.length);
     }
-    await write(folder, 'favorites.txt', zip.file('favorites.txt'));
-    await write(folder, 'favorites.json', zip.file('favorites.json'));
+    return folderName;
+  }
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   async function exportFavorites(format) {
@@ -3932,16 +4181,9 @@
         }
         const archive = await response.blob();
         if (parent) {
-          await writeFavoritesFolder(parent, archive);
+          await writeBackupFolder(parent, archive);
         } else {
-          const url = URL.createObjectURL(archive);
-          const link = document.createElement('a');
-          link.href = url;
-          link.download = `AssetViewer-favorites-${format}.zip`;
-          document.body.appendChild(link);
-          link.click();
-          link.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          downloadBlob(archive, `AssetViewer-favorites-${format}.zip`);
         }
         counts = {
           models: response.headers.get('X-Favorites-Count'),
@@ -3960,25 +4202,34 @@
     }
   }
 
-  async function packFavoritesFolder(files) {
+  async function packBackupFolder(files, manifest, report) {
+    const project = manifest === 'project.json';
+    const thumbnailPath = project ? projectThumbnailPath : favoritesThumbnailPath;
+    const limit = (project ? 1024 : 256) * 1024 * 1024;
     const zip = new window.JSZip();
     let size = 0;
     for (const file of files) {
       const relative = file.webkitRelativePath.split('/').slice(1).join('/');
-      if (relative !== 'favorites.json' && !favoritesThumbnailPath.test(relative) && !favoritesModelPath.test(relative)) continue;
+      if (relative !== manifest && !thumbnailPath.test(relative) && !backupModelPath.test(relative) &&
+          !(project && projectIconPath.test(relative))) continue;
       size += file.size;
-      if (size > 256 * 1024 * 1024) throw new Error(t('favoritesBackupTooLarge'));
+      if (size > limit) throw new Error(project ? '项目文件超过 1 GiB' : t('favoritesBackupTooLarge'));
       zip.file(relative, file, { createFolders: false });
     }
-    if (!zip.file('favorites.json')) throw new Error('Favorites manifest missing');
-    return zip.generateAsync({ type: 'blob' });
+    if (!zip.file(manifest)) throw new Error(project ? '请选择根目录含有 project.json 的项目文件夹' : 'Favorites manifest missing');
+    let lastPercent = -1;
+    return zip.generateAsync({ type: 'blob' }, report && (({ percent }) => {
+      const done = Math.floor(percent);
+      if (done !== lastPercent) report('正在读取项目目录', done, 100);
+      lastPercent = done;
+    }));
   }
 
   async function importFavorites(source) {
     const button = $('btn-import-favorites');
     button.disabled = true;
     try {
-      const archive = Array.isArray(source) ? await packFavoritesFolder(source) : source;
+      const archive = Array.isArray(source) ? await packBackupFolder(source, 'favorites.json') : source;
       const response = await fetch('/api/favorites/import', {
         method: 'POST',
         headers: { 'Content-Type': 'application/zip' },
@@ -4235,11 +4486,25 @@
       renderProjectIconPreview();
     });
     $('btn-project-save')?.addEventListener('click', saveProjectFromModal);
+    $('btn-project-import')?.addEventListener('click', () => $('project-folder-input').click());
+    $('project-folder-input')?.addEventListener('change', (event) => {
+      const files = Array.from(event.target.files);
+      event.target.value = '';
+      if (files.length) void importLibraryProject(files);
+    });
+    $('btn-project-import-zip')?.addEventListener('click', () => $('project-backup-input').click());
+    $('project-backup-input')?.addEventListener('change', (event) => {
+      const [file] = event.target.files;
+      event.target.value = '';
+      if (file) void importLibraryProject(file);
+    });
     $('btn-project-delete')?.addEventListener('click', () => {
       const proj = state.projects.find((p) => p.id === editingProjectId);
       if (proj) void deleteProject(proj);
     });
 
+    $('project-export-dialog').addEventListener('keydown', e => e.stopPropagation());
+    $('project-progress').addEventListener('keydown', e => e.stopPropagation());
     // Close context menu on outside click / scroll / Escape
     document.addEventListener('click', (e) => {
       if (!e.target.closest('#app-context-menu')) hideContextMenu();

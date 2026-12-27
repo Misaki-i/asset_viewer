@@ -11,7 +11,10 @@ const { validateRemoteUrl, scanRemoteUrl } = require('./lib/remote');
 const { httpGet, detectSystemProxyUrl } = require('./lib/net');
 const { parseUnityFS } = require('./lib/unityfs/parser');
 const { BundleBatchExport } = require('./lib/unityfs/batch-export');
-const { createFavoritesBackup, readFavoritesBackup, isThumbnail, isModelFilePath, maxArchiveBytes, maxThumbnailBytes } = require('./lib/favorites-backup');
+const {
+  createFavoritesBackup, readFavoritesBackup, createProjectBackup, readProjectBackup,
+  isThumbnail, isModelFilePath, maxArchiveBytes, maxProjectArchiveBytes, maxThumbnailBytes, maxProjectIconBytes,
+} = require('./lib/favorites-backup');
 const {
   detectModelsFromAssets,
   buildModelFiles,
@@ -308,29 +311,33 @@ function createApp(options = {}) {
 
   function sanitizeProjectSources(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
-    const uniqStrings = (arr) => Array.from(new Set(
+    const uniqStrings = (arr, limit = 5000) => Array.from(new Set(
       (Array.isArray(arr) ? arr : [])
         .map((v) => String(v || '').trim())
         .filter(Boolean)
-    )).slice(0, 5000);
+    )).slice(0, limit);
     return {
       roots: uniqStrings(src.roots),
       repos: uniqStrings(src.repos),
-      modelIds: uniqStrings(src.modelIds),
+      modelIds: uniqStrings(src.modelIds, 10000),
     };
   }
 
-  function findProjectIconUrl(id) {
+  function findProjectIconFile(id) {
     const sid = safeProjectId(id);
     if (!sid) return null;
     for (const ext of ['webp', 'png', 'jpg']) {
-      const file = path.join(PROJECT_ICONS_DIR, `${sid}.${ext}`);
-      if (fs.existsSync(file)) {
-        const mtime = Math.floor(fs.statSync(file).mtimeMs);
-        return `/project-icons/${sid}.${ext}?v=${mtime}`;
-      }
+      const filename = `${sid}.${ext}`;
+      const filePath = path.join(PROJECT_ICONS_DIR, filename);
+      const stat = fs.statSync(filePath, { throwIfNoEntry: false });
+      if (stat?.isFile()) return { filename, filePath, ext, stat };
     }
     return null;
+  }
+
+  function findProjectIconUrl(id) {
+    const icon = findProjectIconFile(id);
+    return icon ? `/project-icons/${icon.filename}?v=${Math.floor(icon.stat.mtimeMs)}` : null;
   }
 
   function deleteProjectIcons(id) {
@@ -350,7 +357,7 @@ function createApp(options = {}) {
     if (!sid || !match) throw new Error('无效的图标格式（支持 PNG / JPG / WebP）');
     const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
     const buf = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
-    if (buf.length === 0 || buf.length > 2 * 1024 * 1024) {
+    if (buf.length === 0 || buf.length > maxProjectIconBytes) {
       throw new Error('图标文件体积超出限制（最大 2 MB）');
     }
     deleteProjectIcons(sid);
@@ -1579,7 +1586,7 @@ function createApp(options = {}) {
     return { entryPath: model.relPath, atlasPath, files };
   }
 
-  function importFavoriteAssets(entries) {
+  function importFavoriteAssets(entries, report) {
     const packaged = entries.filter((entry) => entry.files);
     if (!packaged.length) return new Map();
     const uploadRoot = path.resolve(UPLOADS_DIR);
@@ -1587,6 +1594,7 @@ function createApp(options = {}) {
     const pending = new Set();
     const restoredPaths = new Map();
     try {
+      report?.('正在恢复模型文件', 0, packaged.length);
       for (const { key, entryPath, atlasPath, files } of packaged) {
         const digest = createHash('sha256').update(JSON.stringify([entryPath, atlasPath]));
         for (const filename of [...files.keys()].sort()) {
@@ -1613,7 +1621,9 @@ function createApp(options = {}) {
           entryPath: `${directory}/${entryPath}`,
           atlasUrl: atlasPath ? encodeAssetPath('uploads', `${directory}/${atlasPath}`) : undefined,
         });
+        report?.('正在恢复模型文件', restoredPaths.size, packaged.length);
       }
+      report?.('正在更新资源库');
       for (const directory of pending) {
         fs.renameSync(path.join(staging, directory), path.join(uploadRoot, directory));
       }
@@ -1631,11 +1641,7 @@ function createApp(options = {}) {
     res.set('Cache-Control', 'no-store').json({ paths });
   });
 
-  app.get('/api/favorites/export', async (req, res) => {
-    const format = req.query.format;
-    if (format !== 'filenames' && format !== 'paths') return res.status(400).json({ error: '无效的收藏导出格式' });
-    const favorites = new Set(appState.favorites);
-    const catalog = favoriteCatalog();
+  async function collectBackupEntries(catalog, selected, byteLimit, extraBytes = 0, report) {
     const portableCounts = new Map();
     const entries = new Map();
     for (const { key, portableKey } of catalog) {
@@ -1643,37 +1649,153 @@ function createApp(options = {}) {
       if (!portableCounts.has(portableKey)) portableCounts.set(portableKey, new Set());
       portableCounts.get(portableKey).add(key);
     }
-    try {
-      let totalBytes = 0;
-      const consumeBytes = (size) => {
-        totalBytes += size;
-        if (totalBytes > maxArchiveBytes) throw new Error('收藏备份内容超过 256 MB');
-      };
-      for (const item of catalog) {
-        const { model, key, portableKey } = item;
-        if (!favorites.has(model.id)) continue;
-        const existing = entries.get(key);
-        if (existing?.thumbnail) continue;
-        const thumb = findThumbFile(model.id);
-        let thumbnail;
-        if (thumb && thumb.stat.size <= maxThumbnailBytes) {
-          const data = fs.readFileSync(thumb.filePath);
-          if (isThumbnail(data, thumb.ext)) {
-            consumeBytes(data.length);
-            thumbnail = { data, ext: thumb.ext };
-          }
+    let totalBytes = extraBytes;
+    const consumeBytes = (size) => {
+      totalBytes += size;
+      if (totalBytes > byteLimit) throw new Error(`备份内容超过 ${byteLimit / (1024 * 1024)} MiB`);
+    };
+    let processed = 0;
+    for (const item of selected) {
+      report?.('正在收集模型和缩略图', processed++, selected.length);
+      const { model, key, portableKey } = item;
+      const existing = entries.get(key);
+      if (existing?.thumbnail) continue;
+      const thumb = findThumbFile(model.id);
+      let thumbnail;
+      if (thumb && thumb.stat.size <= maxThumbnailBytes) {
+        const data = fs.readFileSync(thumb.filePath);
+        if (isThumbnail(data, thumb.ext)) {
+          consumeBytes(data.length);
+          thumbnail = { data, ext: thumb.ext };
         }
-        let assets;
-        try {
-          assets = existing || await collectFavoriteAssets(item, consumeBytes);
-        } catch (error) {
-          throw new Error(`${model.name}：${error.message}`);
-        }
-        entries.set(key, { ...assets, key, portableKey: portableCounts.get(portableKey)?.size === 1 ? portableKey : undefined, thumbnail });
       }
-      if (entries.size === 0) return res.status(404).json({ error: 'exportFavoritesEmpty' });
-      const { archive, thumbnailCount } = createFavoritesBackup([...entries.values()], format);
-      res.set({ 'Cache-Control': 'no-store', 'X-Favorites-Count': entries.size, 'X-Favorites-Thumbnails': thumbnailCount });
+      let assets;
+      try {
+        assets = existing || await collectFavoriteAssets(item, consumeBytes);
+      } catch (error) {
+        throw new Error(`${model.name}：${error.message}`);
+      }
+      const importPrefix = model.rootKey === 'uploads' && assets.entryPath.match(/^favorites-[a-f0-9]{32}\//)?.[0];
+      entries.set(key, { ...assets, name: model.name, importPrefix, key, portableKey: portableCounts.get(portableKey)?.size === 1 ? portableKey : undefined, thumbnail });
+    }
+    return [...entries.values()];
+  }
+
+  function findRestoredModel(restoredPath) {
+    return modelCache.find((item) => item.rootKey === 'uploads' && item.relPath === restoredPath.entryPath &&
+      (!restoredPath.atlasUrl || item.atlasUrl === restoredPath.atlasUrl));
+  }
+
+  // One short-lived event stream per transfer. ZIP and JSON responses stay unchanged.
+  const projectProgress = new Map();
+  app.get('/api/projects/progress', (req, res) => {
+    const token = randomUUID();
+    res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+    let last = 0;
+    projectProgress.set(token, (stage, done = 0, total = 0) => {
+      if (res.destroyed || res.writableEnded || res.writableNeedDrain) return;
+      if (done && done < total && Date.now() - last < 80) return;
+      last = Date.now();
+      res.write('data: ' + JSON.stringify({ stage, done, total }) + '\n\n');
+    });
+    const timeout = setTimeout(() => res.end(), 30 * 60 * 1000);
+    res.on('close', () => {
+      clearTimeout(timeout);
+      projectProgress.delete(token);
+    });
+    res.write('data: ' + JSON.stringify({ token }) + '\n\n');
+  });
+
+  app.get('/api/projects/:id/export', async (req, res) => {
+    const report = projectProgress.get(req.query.progress);
+    const project = appState.projects.find((item) => item.id === req.params.id);
+    if (!project) return res.status(404).json({ error: '项目不存在' });
+    const { roots, repos, modelIds } = sanitizeProjectSources(project.sources);
+    const rootKeys = new Set(roots);
+    const repoIds = new Set(repos);
+    const directIds = new Set(modelIds);
+    try {
+      const catalog = favoriteCatalog();
+      const selected = catalog.filter(({ model }) => {
+        if (directIds.has(model.id)) return true;
+        if (model.source === 'github' && model.githubRepoId) return repoIds.has(model.githubRepoId);
+        const firstFolder = model.relDir?.split('/').find(Boolean);
+        const rootKey = firstFolder && ['models', 'uploads'].includes(model.rootKey)
+          ? `${model.rootKey}/${firstFolder}` : model.rootKey;
+        return rootKeys.has(rootKey);
+      });
+      const iconFile = findProjectIconFile(project.id);
+      let icon;
+      if (iconFile) {
+        if (iconFile.stat.size > maxProjectIconBytes) throw new Error('项目图标超过 2 MB');
+        const data = fs.readFileSync(iconFile.filePath);
+        if (!isThumbnail(data, iconFile.ext)) throw new Error('项目图标格式无效');
+        icon = { data, ext: iconFile.ext };
+      }
+      const entries = await collectBackupEntries(catalog, selected, maxProjectArchiveBytes, icon?.data.length, report);
+      // Re-export restored projects without the internal upload storage directory.
+      for (const entry of entries) {
+        const prefix = entry.importPrefix;
+        if (!prefix || ![...entry.files.keys()].every(name => name.startsWith(prefix))) continue;
+        entry.entryPath = entry.entryPath.slice(prefix.length);
+        entry.atlasPath = entry.atlasPath?.slice(prefix.length);
+        entry.files = new Map([...entry.files].map(([name, data]) => [name.slice(prefix.length), data]));
+      }
+      const { archive, thumbnailCount } = await createProjectBackup(entries, { name: project.name, shortLabel: project.shortLabel, icon }, report);
+      res.set({
+        'Cache-Control': 'no-store',
+        'X-Project-Model-Count': entries.length,
+        'X-Project-Thumbnails': thumbnailCount,
+      });
+      return res.attachment('AssetViewer-project.zip').send(archive);
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.post('/api/projects/import', express.raw({ type: 'application/zip', limit: maxProjectArchiveBytes }), (req, res) => {
+    const id = `proj-${randomUUID().slice(0, 12)}`;
+    try {
+      const report = projectProgress.get(req.query.progress);
+      const { entries, project: { name, shortLabel, icon } } = readProjectBackup(req.body, report);
+      const restoredPaths = importFavoriteAssets(entries, report);
+      report?.('正在恢复缩略图和项目图标');
+      const restored = new Set();
+      for (const { key, thumbnail } of entries) {
+        const model = findRestoredModel(restoredPaths.get(key));
+        if (!model) throw new Error('无法找到导入的模型');
+        restored.add(model.id);
+        if (thumbnail && !findThumbFile(model.id)) writeModelThumbnail(safeThumbId(model.id), thumbnail.ext, thumbnail.data);
+      }
+      if (icon) fs.writeFileSync(path.join(PROJECT_ICONS_DIR, `${id}.${icon.ext}`), icon.data, { flag: 'wx' });
+      const project = {
+        id, name, shortLabel, order: appState.projects.length,
+        sources: { roots: [], repos: [], modelIds: [...restored] },
+      };
+      const nextState = {
+        ...appState,
+        projects: [...appState.projects, project],
+        hiddenModels: appState.hiddenModels.filter((modelId) => !restored.has(modelId)),
+      };
+      saveState(nextState);
+      appState = nextState;
+      return res.json({ project: sanitizeProjectForClient(project), projects: listPublicProjects(), models: listPublicModels() });
+    } catch (error) {
+      deleteProjectIcons(id);
+      return res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.get('/api/favorites/export', async (req, res) => {
+    const format = req.query.format;
+    if (format !== 'filenames' && format !== 'paths') return res.status(400).json({ error: '无效的收藏导出格式' });
+    const favorites = new Set(appState.favorites);
+    try {
+      const catalog = favoriteCatalog();
+      const entries = await collectBackupEntries(catalog, catalog.filter(({ model }) => favorites.has(model.id)), maxArchiveBytes);
+      if (!entries.length) return res.status(404).json({ error: 'exportFavoritesEmpty' });
+      const { archive, thumbnailCount } = createFavoritesBackup(entries, format);
+      res.set({ 'Cache-Control': 'no-store', 'X-Favorites-Count': entries.length, 'X-Favorites-Thumbnails': thumbnailCount });
       return res.attachment(`AssetViewer-favorites-${format}.zip`).send(archive);
     } catch (error) {
       return res.status(500).json({ error: error.message });
@@ -1707,8 +1829,7 @@ function createApp(options = {}) {
         const candidates = portable.get(portableKey);
         const restoredPath = restoredPaths.get(key);
         const model = restoredPath
-          ? modelCache.find((item) => item.rootKey === 'uploads' && item.relPath === restoredPath.entryPath &&
-            (!restoredPath.atlasUrl || item.atlasUrl === restoredPath.atlasUrl))
+          ? findRestoredModel(restoredPath)
           : exact.get(key) || (candidates?.size === 1 ? candidates.values().next().value : null);
         if (!model || restored.has(model.id)) {
           unmatched++;
